@@ -216,7 +216,8 @@ def make_sparkline(series,color,h=38):
            f'<polyline points="{line}" fill="none" stroke="{color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
            f'<circle cx="{lx}" cy="{ly}" r="2.5" fill="{color}"/></svg>')
 
-def make_gauge_svg(value,color,size=74,label='COT INDEX'):
+def make_gauge_svg(value,color,size=74,label='COT INDEX',emph_fs=None):
+    # v67: emph_fs — розмір (px) жирного яскравого підпису; None = стандартний тьмяний
     # v27 gauge: велике число всередині дуги, підпис під дугою
     value=max(0.0,min(100.0,float(value)))
     cx=size/2; cy=size*0.44; r=size*0.37
@@ -233,16 +234,19 @@ def make_gauge_svg(value,color,size=74,label='COT INDEX'):
     inner_w=2*(r-1.5-2.0)                        # діаметр мінус обведення і відступ
     fs_fit =inner_w/(max(len(val_txt),1)*0.60)   # Courier: ширина символу ~0.6em
     val_fs =round(min(size*0.34,fs_fit),1)       # більше ніж було, але без виходу за дугу
-    lbl_fs =round(size*0.155,1)                  # більший підпис
+    lbl_fs =round(size*0.155,1) if not emph_fs else emph_fs  # більший підпис
     val_y  =round(cy+val_fs*0.35,1)
     lbl_y  =round(cy+r+lbl_fs*0.80,1)
-    return(f'<svg viewBox="0 0 {size} {size}" width="{size}" height="{size}" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;display:block">'
+    # v67: жирний підпис може бути трохи ширшим за gauge — не обрізаємо
+    ov=';overflow:visible' if emph_fs else ''
+    lbl_attr=(' font-weight="bold" letter-spacing="0.5"' if emph_fs else ' opacity="0.75"')
+    return(f'<svg viewBox="0 0 {size} {size}" width="{size}" height="{size}" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;display:block{ov}">'
            f'<path d="{bg}" stroke="#252d48" stroke-width="3" fill="none" stroke-linecap="round"/>'
            +(f'<path d="{fg}" stroke="{color}" stroke-width="3" fill="none" stroke-linecap="round"/>' if fg else '')
            +f'<circle cx="{v[0]}" cy="{v[1]}" r="3.5" fill="{color}"/>'
            f'<circle cx="{s[0]}" cy="{s[1]}" r="2.5" fill="#252d48" stroke="{color}" stroke-width="1"/>'
            f'<text x="{cx}" y="{val_y}" text-anchor="middle" font-family="Courier New,monospace" font-size="{val_fs}" font-weight="bold" fill="{color}">{val_txt}</text>'
-           f'<text x="{cx}" y="{lbl_y}" text-anchor="middle" font-family="Courier New,monospace" font-size="{lbl_fs}" fill="{color}" opacity="0.75">{label}</text></svg>')
+           f'<text x="{cx}" y="{lbl_y}" text-anchor="middle" font-family="Courier New,monospace" font-size="{lbl_fs}" fill="{color}"{lbl_attr}>{label}</text></svg>')
 def gauge_color(value,oi=False):
     if oi: return '#dde2ee'
     v=float(value)
@@ -250,36 +254,42 @@ def gauge_color(value,oi=False):
     if v>85: return '#20d483'
     return '#dde2ee'
 
-def make_metric_card(lbl,val,chg,chg_pct,spark_series,spark_color,oi=False,gauge_val=50.0,sub_text='COT Index: —',ranked_val=None,lbl_color='#fff',bar_id=None,border_color='var(--bd)'):
+def make_metric_card(lbl,val,chg,chg_pct,spark_series,spark_color,oi=False,gauge_val=50.0,sub_text='COT Index: —',ranked_val=None,lbl_color='#fff',bar_id=None,border_color='var(--bd)',second_val=None,second_label='RANK'):
+    # v67: second_val/second_label — другий gauge для OI (1Y); для груп другий gauge = ranked_val (RANK)
     # v61: усі картки (включно з OPEN INTEREST) мають бар тижневої зміни — спарклайн не рендериться.
     # Гілка лишається як фолбек для викликів без bar_id.
     spark='' if bar_id else make_sparkline(spark_series,spark_color)
     try: ci=int(round(float(chg)))
     except: ci=0
     cc_=cc(chg)
-    bg=('background:rgba(32,212,131,.20);border-radius:3px;padding:2px 7px;display:inline-block;' if ci>0
-        else 'background:rgba(240,81,90,.20);border-radius:3px;padding:2px 7px;display:inline-block;' if ci<0
-        else 'padding:2px 7px;display:inline-block;')
+    # v67: одна плашка на зміну за тиждень і відсоток
+    chg_cls='mc-chgbox '+('pos' if ci>0 else 'neg' if ci<0 else 'flat')
     val_str=(f'<span class="t">{fv(val)}</span>' if oi else f'<span class="{cc(val)}">{fv(val,sign=True)}</span>')
-    gcol=gauge_color(gauge_val,oi=oi); g=make_gauge_svg(gauge_val,gcol,size=72,label='COT INDEX')
+    gcol=gauge_color(gauge_val,oi=oi); g=make_gauge_svg(gauge_val,gcol,size=72,label='COT INDEX',emph_fs=13)
     # COT INDEX Ranked (M) — другий gauge поруч
-    if ranked_val is not None and not oi:
-        rgcol=gauge_color(ranked_val)
-        rg=make_gauge_svg(ranked_val,rgcol,size=58,label='RANK')
+    if not oi: second_val,second_label=ranked_val,'RANK'   # OI передає свій 1Y через second_val
+    if second_val is not None:
+        rgcol=gauge_color(second_val,oi=oi)
+        rg=make_gauge_svg(second_val,rgcol,size=58,label=second_label,emph_fs=11)
         gauge_col=f'<div class="mc-right mc-gauges"><div class="mc-gauge-wrap">{g}</div><div class="mc-gauge-wrap">{rg}</div></div>'
     else:
         gauge_col=f'<div class="mc-right">{g}</div>'
     # v59: WEEKLY ΔNet всередині картки — фіксовані 26 тижнів (не залежить від перемикача періоду)
     bar_block=(f'<div class="mc-bar"><canvas id="{bar_id}"></canvas></div>' if bar_id else '')
+    # v67: міні-графік net position / OI (52 тижні) між числом і gauges.
+    # id виводиться з bar_id (mcbar_* → mcnet_*), малюється разом із барами картки (ліниво).
+    net_id=bar_id.replace('mcbar_','mcnet_',1) if bar_id else None
+    net_block=(f'<div class="mc-net"><canvas id="{net_id}"></canvas></div>' if net_id else '')
     # v60: кольорова рамка картки за групою (напівпрозорий hex), для OI — стандартний --bd
     return(f'<div class="mc" style="border:1px solid {border_color}">'
            f'<div class="mc-lbl" style="color:{lbl_color}">{lbl}</div>'
-           f'<div class="mc-inner"><div class="mc-left">'
+           f'<div class="mc-inner{" has-net" if net_block else ""}"><div class="mc-left">'
            f'<div class="mc-val">{val_str}</div>'
-           f'<div class="mc-chg-wrap"><span class="{cc_}" style="{bg}">{ar(chg)} {fv_full(abs(ci))}<span class="mc-wtag"> за тиждень</span></span></div>'
-           f'<div class="mc-pct {cc_}">{chg_pct}</div>'
+           f'<div class="mc-chg-wrap"><span class="{chg_cls}">'
+           f'<span class="mc-chg-l {cc_}">{ar(chg)} {fv_full(abs(ci))}<span class="mc-wtag"> за тиждень</span></span>'
+           f'<span class="mc-pct {cc_}">{chg_pct}</span></span></div>'
            +(f'<div class="mc-sub">{sub_text}</div>' if sub_text else '')
-           +f'</div>'+gauge_col+f'</div>{spark}{bar_block}</div>')
+           +f'</div>'+net_block+gauge_col+f'</div>{spark}{bar_block}</div>')
 
 def analysis_row(group_label,group_color,net,cl,cs,chg,chg_pct,idx=None):
     # v26 legacy analysis — вигляд як TFF: метрики зліва, gauges COT INDEX справа
@@ -453,7 +463,9 @@ def read_sheet(xl,name,overview):
                 v=pd.to_numeric(raw, errors='coerce')
                 if not pd.notna(v): return None
                 v=float(v)
-                if v<=0: return None
+                # v67: 0 — валідний ранг (поточне значення = мінімум за всю історію,
+                # напр. AUD/NAT_GAS LS). Раніше v<=0 відкидалось як «немає даних».
+                if v<0: return None
                 if v<=1.0:      pct=round(v*100,1)   # частка -> %
                 elif v<=100.0:  pct=round(v,1)        # вже у %
                 else:           return None           # аномалія (timestamp тощо)
@@ -494,7 +506,12 @@ def read_sheet(xl,name,overview):
         oi_chg=round(oi_cur-oi_prev,0)
         _oi_st=stats(oi_all)
         oi_cap=round(oi_cur/_oi_st['max_all']*100,1) if _oi_st.get('max_all',0)>0 else 50.0
-        return{'name':name,'display':disp(name),'sid':sid(name),'table':_tbl_payload(df),'chart':chart,'hist':hist,'stats_ls':stats(ls_net,ls_cl,ls_cs),'stats_cm':stats(cm_net,cm_cl,cm_cs),'stats_st':stats(st_net,st_cl,st_cs),'stats_oi':stats(oi_all),'cot_idx':{'ls':cot_idx(ls_net,'cot_ls_all'),'cm':cot_idx(cm_net,'cot_cm_all'),'st':cot_idx(st_net,'cot_st_all')},'cot_idx_m':cot_idx_m,'sm':{'div':ov.get('sm_div',0.0),'div_3m':ov.get('sm_div_3m',0.0),'div_6m':ov.get('sm_div_6m',0.0)},'spark':{'ls':ls_net,'cm':cm_net,'st':st_net,'oi':oi_all},'oi_capacity':oi_cap,'cur':{'date':all_dates[i0],'ls_net':ls_net[i0],'cm_net':cm_net[i0],'st_net':st_net[i0],'ls_pct':ls_pct[i0],'cm_pct':cm_pct[i0],'st_pct':st_pct[i0],'ls_cl':ls_cl[i0],'ls_cs':ls_cs[i0],'cm_cl':cm_cl[i0],'cm_cs':cm_cs[i0],'oi':oi_cur,'oi_pct':oi_pct,'ls_chg':ls_chg,'cm_chg':cm_chg,'st_chg':st_chg,'oi_chg':oi_chg,'ls_chg_pct':pct_change(ls_chg,ls_net[i0]),'cm_chg_pct':pct_change(cm_chg,cm_net[i0]),'st_chg_pct':pct_change(st_chg,st_net[i0]),'oi_chg_pct':fp(oi_pct,signed=True)}}
+        # v67: COT-індекс OI (min-max), а не oi_cur/max. Нулі = відсутня історія OI
+        # (короткі ряди BRENT/BTC/ETH…) — відкидаємо, інакше min завжди 0.
+        _oi_nz=[float(v) for v in oi_all if v]
+        oi_idx_all=calc_cot_index(_oi_nz) if _oi_nz else 50.0
+        oi_idx_1y=calc_cot_index(_oi_nz,52) if _oi_nz else 50.0
+        return{'name':name,'display':disp(name),'sid':sid(name),'table':_tbl_payload(df),'chart':chart,'hist':hist,'stats_ls':stats(ls_net,ls_cl,ls_cs),'stats_cm':stats(cm_net,cm_cl,cm_cs),'stats_st':stats(st_net,st_cl,st_cs),'stats_oi':stats(oi_all),'cot_idx':{'ls':cot_idx(ls_net,'cot_ls_all'),'cm':cot_idx(cm_net,'cot_cm_all'),'st':cot_idx(st_net,'cot_st_all')},'cot_idx_m':cot_idx_m,'sm':{'div':ov.get('sm_div',0.0),'div_3m':ov.get('sm_div_3m',0.0),'div_6m':ov.get('sm_div_6m',0.0)},'spark':{'ls':ls_net,'cm':cm_net,'st':st_net,'oi':oi_all},'oi_capacity':oi_cap,'oi_idx_all':oi_idx_all,'oi_idx_1y':oi_idx_1y,'cur':{'date':all_dates[i0],'ls_net':ls_net[i0],'cm_net':cm_net[i0],'st_net':st_net[i0],'ls_pct':ls_pct[i0],'cm_pct':cm_pct[i0],'st_pct':st_pct[i0],'ls_cl':ls_cl[i0],'ls_cs':ls_cs[i0],'cm_cl':cm_cl[i0],'cm_cs':cm_cs[i0],'oi':oi_cur,'oi_pct':oi_pct,'ls_chg':ls_chg,'cm_chg':cm_chg,'st_chg':st_chg,'oi_chg':oi_chg,'ls_chg_pct':pct_change(ls_chg,ls_net[i0]),'cm_chg_pct':pct_change(cm_chg,cm_net[i0]),'st_chg_pct':pct_change(st_chg,st_net[i0]),'oi_chg_pct':fp(oi_pct,signed=True)}}
     except Exception as e: print(f"  ❌  {name}: {e}"); return None
 
 def load_all():
@@ -595,7 +612,12 @@ def read_tff_sheet(xl_tff,name):
         hist={'dates':hdf['_dt'].dt.strftime('%d.%m.%Y').tolist(),'lev_cl':gch('lev_cl'),'lev_cs':gch('lev_cs'),'lev_net':gch('lev_net'),'am_cl':gch('am_cl'),'am_cs':gch('am_cs'),'am_net':gch('am_net'),'dl_cl':gch('dl_cl'),'dl_cs':gch('dl_cs'),'dl_net':gch('dl_net'),'oi':to_num(hdf.iloc[:,oi_ci]) if oi_ci<hdf.shape[1] else [0.0]*len(hdf)}
         oi_st=stats(oi_all)
         oi_cap=round(oi_cur/oi_st['max_all']*100,1) if oi_st.get('max_all',0)>0 else 50.0
-        return{'name':name,'sid':sid(name),'table':_tbl_payload(df,TFF_TBL_COLS),'chart':chart,'hist':hist,'stats':{'lev':stats(lev_net,lev_cl,lev_cs),'am':stats(am_net,am_cl,am_cs),'dl':stats(dl_net,dl_cl,dl_cs),'oi':oi_st},'cot_idx':{'lev':cot(lev_net),'am':cot(am_net),'dl':cot(dl_net)},'spark':{'lev':lev_net,'am':am_net,'dl':dl_net,'oi':oi_all},'oi_capacity':oi_cap,'cur':{'date':all_dates[i0],'lev_net':lev_net[i0],'lev_chg':lev_chg,'lev_cl':lev_cl[i0],'lev_cs':lev_cs[i0],'lev_chg_pct':pct_change(lev_chg,lev_net[i0]),'am_net':am_net[i0],'am_chg':am_chg,'am_cl':am_cl[i0],'am_cs':am_cs[i0],'am_chg_pct':pct_change(am_chg,am_net[i0]),'dl_net':dl_net[i0],'dl_chg':dl_chg,'dl_cl':dl_cl[i0],'dl_cs':dl_cs[i0],'dl_chg_pct':pct_change(dl_chg,dl_net[i0]),'oi':oi_cur,'oi_chg':oi_chg,'oi_chg_pct':fp(oi_pct,signed=True)}}
+        # v67: COT-індекс OI (min-max), а не oi_cur/max. Нулі = відсутня історія OI
+        # (короткі ряди BRENT/BTC/ETH…) — відкидаємо, інакше min завжди 0.
+        _oi_nz=[float(v) for v in oi_all if v]
+        oi_idx_all=calc_cot_index(_oi_nz) if _oi_nz else 50.0
+        oi_idx_1y=calc_cot_index(_oi_nz,52) if _oi_nz else 50.0
+        return{'name':name,'sid':sid(name),'table':_tbl_payload(df,TFF_TBL_COLS),'chart':chart,'hist':hist,'stats':{'lev':stats(lev_net,lev_cl,lev_cs),'am':stats(am_net,am_cl,am_cs),'dl':stats(dl_net,dl_cl,dl_cs),'oi':oi_st},'cot_idx':{'lev':cot(lev_net),'am':cot(am_net),'dl':cot(dl_net)},'spark':{'lev':lev_net,'am':am_net,'dl':dl_net,'oi':oi_all},'oi_capacity':oi_cap,'oi_idx_all':oi_idx_all,'oi_idx_1y':oi_idx_1y,'cur':{'date':all_dates[i0],'lev_net':lev_net[i0],'lev_chg':lev_chg,'lev_cl':lev_cl[i0],'lev_cs':lev_cs[i0],'lev_chg_pct':pct_change(lev_chg,lev_net[i0]),'am_net':am_net[i0],'am_chg':am_chg,'am_cl':am_cl[i0],'am_cs':am_cs[i0],'am_chg_pct':pct_change(am_chg,am_net[i0]),'dl_net':dl_net[i0],'dl_chg':dl_chg,'dl_cl':dl_cl[i0],'dl_cs':dl_cs[i0],'dl_chg_pct':pct_change(dl_chg,dl_net[i0]),'oi':oi_cur,'oi_chg':oi_chg,'oi_chg_pct':fp(oi_pct,signed=True)}}
     except Exception as e: print(f"  ❌ TFF {name}: {e}"); return None
 
 def load_tff_data():
@@ -666,7 +688,12 @@ def read_disag_sheet(xl_d, name):
         hist={'dates':hdf['_dt'].dt.strftime('%d.%m.%Y').tolist(),'mm_cl':gch('mm_cl'),'mm_cs':gch('mm_cs'),'mm_net':gch('mm_net'),'pm_cl':gch('pm_cl'),'pm_cs':gch('pm_cs'),'pm_net':gch('pm_net'),'sd_cl':gch('sd_cl'),'sd_cs':gch('sd_cs'),'sd_net':gch('sd_net'),'oi':to_num(hdf.iloc[:,oi_idx]) if oi_idx<hdf.shape[1] else [0.0]*len(hdf)}
         oi_st=stats(oi_all)
         oi_cap=round(oi_cur/oi_st['max_all']*100,1) if oi_st.get('max_all',0)>0 else 50.0
-        return{'name':name,'sid':sid(name),'table':_tbl_payload(df,DISAG_TBL_COLS),'chart':chart,'hist':hist,'stats':{'mm':stats(mm_net,mm_cl,mm_cs),'pm':stats(pm_net,pm_cl,pm_cs),'sd':stats(sd_net,sd_cl,sd_cs),'oi':oi_st},'cot_idx':{'mm':cot(mm_net),'pm':cot(pm_net),'sd':cot(sd_net)},'spark':{'mm':mm_net,'pm':pm_net,'sd':sd_net,'oi':oi_all},'oi_capacity':oi_cap,'cur':{'date':all_dates[i0],'mm_net':mm_net[i0],'mm_chg':mm_chg,'mm_cl':mm_cl[i0],'mm_cs':mm_cs[i0],'mm_chg_pct':pct_change(mm_chg,mm_net[i0]),'pm_net':pm_net[i0],'pm_chg':pm_chg,'pm_cl':pm_cl[i0],'pm_cs':pm_cs[i0],'pm_chg_pct':pct_change(pm_chg,pm_net[i0]),'sd_net':sd_net[i0],'sd_chg':sd_chg,'sd_cl':sd_cl[i0],'sd_cs':sd_cs[i0],'sd_chg_pct':pct_change(sd_chg,sd_net[i0]),'oi':oi_cur,'oi_chg':oi_chg,'oi_chg_pct':fp(oi_pct,signed=True)}}
+        # v67: COT-індекс OI (min-max), а не oi_cur/max. Нулі = відсутня історія OI
+        # (короткі ряди BRENT/BTC/ETH…) — відкидаємо, інакше min завжди 0.
+        _oi_nz=[float(v) for v in oi_all if v]
+        oi_idx_all=calc_cot_index(_oi_nz) if _oi_nz else 50.0
+        oi_idx_1y=calc_cot_index(_oi_nz,52) if _oi_nz else 50.0
+        return{'name':name,'sid':sid(name),'table':_tbl_payload(df,DISAG_TBL_COLS),'chart':chart,'hist':hist,'stats':{'mm':stats(mm_net,mm_cl,mm_cs),'pm':stats(pm_net,pm_cl,pm_cs),'sd':stats(sd_net,sd_cl,sd_cs),'oi':oi_st},'cot_idx':{'mm':cot(mm_net),'pm':cot(pm_net),'sd':cot(sd_net)},'spark':{'mm':mm_net,'pm':pm_net,'sd':sd_net,'oi':oi_all},'oi_capacity':oi_cap,'oi_idx_all':oi_idx_all,'oi_idx_1y':oi_idx_1y,'cur':{'date':all_dates[i0],'mm_net':mm_net[i0],'mm_chg':mm_chg,'mm_cl':mm_cl[i0],'mm_cs':mm_cs[i0],'mm_chg_pct':pct_change(mm_chg,mm_net[i0]),'pm_net':pm_net[i0],'pm_chg':pm_chg,'pm_cl':pm_cl[i0],'pm_cs':pm_cs[i0],'pm_chg_pct':pct_change(pm_chg,pm_net[i0]),'sd_net':sd_net[i0],'sd_chg':sd_chg,'sd_cl':sd_cl[i0],'sd_cs':sd_cs[i0],'sd_chg_pct':pct_change(sd_chg,sd_net[i0]),'oi':oi_cur,'oi_chg':oi_chg,'oi_chg_pct':fp(oi_pct,signed=True)}}
     except Exception as e: print(f"  ❌ DISAG {name}: {e}"); return None
 
 def load_disag_data():
@@ -691,10 +718,10 @@ def load_disag_data():
 # ================================================================
 def make_tff_metric_cards(tff,s):
     c=tff['cur']
-    mc_lev=make_metric_card('LEV MONEY (NETTO)',c['lev_net'],c['lev_chg'],c['lev_chg_pct'],tff['spark']['lev'],TFF_COLOR_LEV,gauge_val=tff['cot_idx']['lev']['all'],sub_text="",lbl_color=TFF_COLOR_LEV,bar_id=f'mcbar_tff_lev_{s}',border_color=TFF_COLOR_LEV+'66')
-    mc_am =make_metric_card('ASSET MGR (NETTO)',c['am_net'],c['am_chg'],c['am_chg_pct'],tff['spark']['am'],TFF_COLOR_AM,gauge_val=tff['cot_idx']['am']['all'],sub_text="",lbl_color=TFF_COLOR_AM,bar_id=f'mcbar_tff_am_{s}',border_color=TFF_COLOR_AM+'66')
-    mc_dl =make_metric_card('DEALER (NETTO)',c['dl_net'],c['dl_chg'],c['dl_chg_pct'],tff['spark']['dl'],TFF_COLOR_DL,gauge_val=tff['cot_idx']['dl']['all'],sub_text="",lbl_color=TFF_COLOR_DL,bar_id=f'mcbar_tff_dl_{s}',border_color=TFF_COLOR_DL+'66')
-    mc_oi =make_metric_card('OPEN INTEREST',c['oi'],c['oi_chg'],c['oi_chg_pct'],tff['spark']['oi'],'#a0aac0',oi=True,gauge_val=tff.get('oi_capacity',50.0),sub_text=f"зміна: {fv(int(c['oi_chg']),True,sign=True)}",bar_id=f'mcbar_tff_oi_{s}',border_color=COLOR_OI_BD)
+    mc_lev=make_metric_card('LEV MONEY · NET POSITION',c['lev_net'],c['lev_chg'],c['lev_chg_pct'],tff['spark']['lev'],TFF_COLOR_LEV,gauge_val=tff['cot_idx']['lev']['all'],sub_text="",lbl_color=TFF_COLOR_LEV,bar_id=f'mcbar_tff_lev_{s}',border_color=TFF_COLOR_LEV+'66')
+    mc_am =make_metric_card('ASSET MGR · NET POSITION',c['am_net'],c['am_chg'],c['am_chg_pct'],tff['spark']['am'],TFF_COLOR_AM,gauge_val=tff['cot_idx']['am']['all'],sub_text="",lbl_color=TFF_COLOR_AM,bar_id=f'mcbar_tff_am_{s}',border_color=TFF_COLOR_AM+'66')
+    mc_dl =make_metric_card('DEALER · NET POSITION',c['dl_net'],c['dl_chg'],c['dl_chg_pct'],tff['spark']['dl'],TFF_COLOR_DL,gauge_val=tff['cot_idx']['dl']['all'],sub_text="",lbl_color=TFF_COLOR_DL,bar_id=f'mcbar_tff_dl_{s}',border_color=TFF_COLOR_DL+'66')
+    mc_oi =make_metric_card('OPEN INTEREST',c['oi'],c['oi_chg'],c['oi_chg_pct'],tff['spark']['oi'],'#a0aac0',oi=True,gauge_val=tff.get('oi_idx_all',50.0),second_val=tff.get('oi_idx_1y'),second_label='1Y',sub_text=f"зміна: {fv(int(c['oi_chg']),True,sign=True)}",bar_id=f'mcbar_tff_oi_{s}',border_color=COLOR_OI_BD)
     return f'<div class="mcards">{mc_am}{mc_lev}{mc_dl}{mc_oi}</div>'
 
 def make_tff_analysis(tff):
@@ -1126,28 +1153,31 @@ def make_tff_view(tff,s,reports_panel_html):
                  f'<div class="hsel">'
                  f'<button class="tbl-scroll-btn" onclick="tblScroll(\'mini_tff_{s}\',-1)">◀</button>'
                  f'<button class="tbl-scroll-btn" onclick="tblScroll(\'mini_tff_{s}\',1)">▶</button>'
-                 f'<button class="hbtn active" data-n="10" onclick="setMiniHistT(this,\'{s}\')">10</button>'
-                 f'<button class="hbtn" data-n="26" onclick="setMiniHistT(this,\'{s}\')">26</button>'
-                 f'<button class="hbtn" data-n="52" onclick="setMiniHistT(this,\'{s}\')">52</button>'
+                 f'<button class="hbtn active" data-n="26" onclick="setMiniHistT(this,\'{s}\')">6 міс</button>'
+                 f'<button class="hbtn" data-n="52" onclick="setMiniHistT(this,\'{s}\')">1 рік</button>'
+                 f'<button class="hbtn" data-n="156" onclick="setMiniHistT(this,\'{s}\')">3 роки</button>'
+                 f'<button class="hbtn" data-n="260" onclick="setMiniHistT(this,\'{s}\')">5 років</button>'
+                 f'<button class="hbtn" data-n="0" onclick="setMiniHistT(this,\'{s}\')">Весь час</button>'
                  f'</div></div><div class="tb-scroll tb-mini" id="mini_tff_{s}"></div></div>')
-    # v58: та сама структура, що й у Legacy — TradingView на всю ширину зверху,
-    # під ним картки | analysis+перцентиль. Bars, chart і таблиця — під сіткою.
-    lg_top=(make_tv_col(s,'tff_')
-            +f'<div class="lg-grid">'
+    # v66: та сама структура, що й у Legacy — картки | analysis+перцентиль,
+    # далі bars, chart, сезонність | TradingView, таблиця.
+    lg_top=(f'<div class="lg-grid">'
              f'<div class="lg-cards">{cards}</div>'
              f'<div class="lg-side">{analysis}{pct}</div>'
              f'</div>')
-    return(f'<div class="rpt-sec" id="rpt_tff_{s}" style="display:none">'+lg_top+bars+chart+table_block+'</div>')
+    # v66: сезонність | TradingView — між графіком ЧИСТІ ПОЗИЦІЇ і таблицею
+    return(f'<div class="rpt-sec" id="rpt_tff_{s}" style="display:none">'
+           +lg_top+bars+chart+make_tv_col(s,'tff_')+table_block+'</div>')
 
 # ================================================================
 # DISAGGREGATED UI — аналогічно TFF, різні назви учасників
 # ================================================================
 def make_disag_metric_cards(dg,s):
     c=dg['cur']
-    mc_mm=make_metric_card('MAN MONEY (NETTO)',c['mm_net'],c['mm_chg'],c['mm_chg_pct'],dg['spark']['mm'],DISAG_COLOR_MM,gauge_val=dg['cot_idx']['mm']['all'],sub_text="",lbl_color=DISAG_COLOR_MM,bar_id=f'mcbar_dg_mm_{s}',border_color=DISAG_COLOR_MM+'66')
-    mc_pm=make_metric_card('PROD/MERCH (NETTO)',c['pm_net'],c['pm_chg'],c['pm_chg_pct'],dg['spark']['pm'],DISAG_COLOR_PM,gauge_val=dg['cot_idx']['pm']['all'],sub_text="",lbl_color=DISAG_COLOR_PM,bar_id=f'mcbar_dg_pm_{s}',border_color=DISAG_COLOR_PM+'66')
-    mc_sd=make_metric_card('SWAP DEALERS (NETTO)',c['sd_net'],c['sd_chg'],c['sd_chg_pct'],dg['spark']['sd'],DISAG_COLOR_SD,gauge_val=dg['cot_idx']['sd']['all'],sub_text="",lbl_color=DISAG_COLOR_SD,bar_id=f'mcbar_dg_sd_{s}',border_color=DISAG_COLOR_SD+'66')
-    mc_oi=make_metric_card('OPEN INTEREST',c['oi'],c['oi_chg'],c['oi_chg_pct'],dg['spark']['oi'],'#a0aac0',oi=True,gauge_val=dg.get('oi_capacity',50.0),sub_text=f"зміна: {fv(int(c['oi_chg']),True,sign=True)}",bar_id=f'mcbar_dg_oi_{s}',border_color=COLOR_OI_BD)
+    mc_mm=make_metric_card('MAN MONEY · NET POSITION',c['mm_net'],c['mm_chg'],c['mm_chg_pct'],dg['spark']['mm'],DISAG_COLOR_MM,gauge_val=dg['cot_idx']['mm']['all'],sub_text="",lbl_color=DISAG_COLOR_MM,bar_id=f'mcbar_dg_mm_{s}',border_color=DISAG_COLOR_MM+'66')
+    mc_pm=make_metric_card('PROD/MERCH · NET POSITION',c['pm_net'],c['pm_chg'],c['pm_chg_pct'],dg['spark']['pm'],DISAG_COLOR_PM,gauge_val=dg['cot_idx']['pm']['all'],sub_text="",lbl_color=DISAG_COLOR_PM,bar_id=f'mcbar_dg_pm_{s}',border_color=DISAG_COLOR_PM+'66')
+    mc_sd=make_metric_card('SWAP DEALERS · NET POSITION',c['sd_net'],c['sd_chg'],c['sd_chg_pct'],dg['spark']['sd'],DISAG_COLOR_SD,gauge_val=dg['cot_idx']['sd']['all'],sub_text="",lbl_color=DISAG_COLOR_SD,bar_id=f'mcbar_dg_sd_{s}',border_color=DISAG_COLOR_SD+'66')
+    mc_oi=make_metric_card('OPEN INTEREST',c['oi'],c['oi_chg'],c['oi_chg_pct'],dg['spark']['oi'],'#a0aac0',oi=True,gauge_val=dg.get('oi_idx_all',50.0),second_val=dg.get('oi_idx_1y'),second_label='1Y',sub_text=f"зміна: {fv(int(c['oi_chg']),True,sign=True)}",bar_id=f'mcbar_dg_oi_{s}',border_color=COLOR_OI_BD)
     return f'<div class="mcards">{mc_mm}{mc_pm}{mc_sd}{mc_oi}</div>'
 
 def make_disag_analysis(dg):
@@ -1288,17 +1318,20 @@ def make_disag_view(dg,s,reports_panel_html):
                  f'<div class="hsel">'
                  f'<button class="tbl-scroll-btn" onclick="tblScroll(\'mini_dg_{s}\',-1)">◀</button>'
                  f'<button class="tbl-scroll-btn" onclick="tblScroll(\'mini_dg_{s}\',1)">▶</button>'
-                 f'<button class="hbtn active" data-n="10" onclick="setMiniHistG(this,\'{s}\')">10</button>'
-                 f'<button class="hbtn" data-n="26" onclick="setMiniHistG(this,\'{s}\')">26</button>'
-                 f'<button class="hbtn" data-n="52" onclick="setMiniHistG(this,\'{s}\')">52</button>'
+                 f'<button class="hbtn active" data-n="26" onclick="setMiniHistG(this,\'{s}\')">6 міс</button>'
+                 f'<button class="hbtn" data-n="52" onclick="setMiniHistG(this,\'{s}\')">1 рік</button>'
+                 f'<button class="hbtn" data-n="156" onclick="setMiniHistG(this,\'{s}\')">3 роки</button>'
+                 f'<button class="hbtn" data-n="260" onclick="setMiniHistG(this,\'{s}\')">5 років</button>'
+                 f'<button class="hbtn" data-n="0" onclick="setMiniHistG(this,\'{s}\')">Весь час</button>'
                  f'</div></div><div class="tb-scroll tb-mini" id="mini_dg_{s}"></div></div>')
-    # v58: аналогічно TFF — TradingView на всю ширину зверху, під ним cards | analysis+pct
-    lg_top=(make_tv_col(s,'dg_')
-            +f'<div class="lg-grid">'
+    # v66: аналогічно TFF — cards | analysis+pct, bars, chart, сезонність | TradingView, таблиця
+    lg_top=(f'<div class="lg-grid">'
              f'<div class="lg-cards">{cards}</div>'
              f'<div class="lg-side">{analysis}{pct}</div>'
              f'</div>')
-    return(f'<div class="rpt-sec" id="rpt_dg_{s}" style="display:none">'+lg_top+bars+chart+table_block+'</div>')
+    # v66: сезонність | TradingView — між графіком ЧИСТІ ПОЗИЦІЇ і таблицею
+    return(f'<div class="rpt-sec" id="rpt_dg_{s}" style="display:none">'
+           +lg_top+bars+chart+make_tv_col(s,'dg_')+table_block+'</div>')
 
 # ================================================================
 # LEGACY таблиця (незмінно з v14)
@@ -1392,7 +1425,8 @@ def _make_ranked_section(s, cot_m):
         for p in ('all','3y','1y','6m','3m')
     )
     if not _has_any: return ''
-    ini = cot_m.get('ls',{}).get('all') or 50.0
+    ini = cot_m.get('ls',{}).get('all')
+    if ini is None: ini = 50.0  # v67: 0 — валідне значення, не підміняємо на 50
     ini_pos=min(max(ini,0),100)
     ini_color='#f0515a'if ini<15 else('#20d483'if ini>85 else'#dde2ee')
     ini_lbl='екстрем. шорт'if ini<15 else('екстрем. лонг'if ini>85 else'нейтральна зона')
@@ -1458,10 +1492,10 @@ def _make_ranked_block(s, cot_m, default_group='ls'):
 def make_instrument_view(d,tff=None,disag=None):
     c=d['cur'];s=d['sid'];sm=d['sm']
     has_tff=tff is not None;has_disag=disag is not None
-    mc_ls=make_metric_card('LARGE SPEC (NETTO)',c['ls_net'],c['ls_chg'],c['ls_chg_pct'],d['spark']['ls'],COLOR_LS,gauge_val=d['cot_idx']['ls']['all'],sub_text="",ranked_val=d.get('cot_idx_m',{}).get('ls',{}).get('all'),lbl_color=COLOR_LS,bar_id=f'mcbar_ls_{s}',border_color=COLOR_LS+'66')
-    mc_cm=make_metric_card('COMMERCIALS (NETTO)',c['cm_net'],c['cm_chg'],c['cm_chg_pct'],d['spark']['cm'],COLOR_CM,gauge_val=d['cot_idx']['cm']['all'],sub_text="",ranked_val=d.get('cot_idx_m',{}).get('cm',{}).get('all'),lbl_color=COLOR_CM,bar_id=f'mcbar_cm_{s}',border_color=COLOR_CM+'66')
-    mc_st=make_metric_card('SMALL TRADERS (NETTO)',c['st_net'],c['st_chg'],c['st_chg_pct'],d['spark']['st'],COLOR_ST,gauge_val=d['cot_idx']['st']['all'],sub_text="",ranked_val=d.get('cot_idx_m',{}).get('st',{}).get('all'),lbl_color=COLOR_ST,bar_id=f'mcbar_st_{s}',border_color=COLOR_ST+'66')
-    mc_oi=make_metric_card('OPEN INTEREST',c['oi'],c['oi_chg'],c['oi_chg_pct'],d['spark']['oi'],'#a0aac0',oi=True,gauge_val=d.get('oi_capacity',50.0),sub_text=f"зміна: {fv(int(c['oi_chg']),True,sign=True)}",bar_id=f'mcbar_oi_{s}',border_color=COLOR_OI_BD)
+    mc_ls=make_metric_card('LARGE SPEC · NET POSITION',c['ls_net'],c['ls_chg'],c['ls_chg_pct'],d['spark']['ls'],COLOR_LS,gauge_val=d['cot_idx']['ls']['all'],sub_text="",ranked_val=d.get('cot_idx_m',{}).get('ls',{}).get('all'),lbl_color=COLOR_LS,bar_id=f'mcbar_ls_{s}',border_color=COLOR_LS+'66')
+    mc_cm=make_metric_card('COMMERCIALS · NET POSITION',c['cm_net'],c['cm_chg'],c['cm_chg_pct'],d['spark']['cm'],COLOR_CM,gauge_val=d['cot_idx']['cm']['all'],sub_text="",ranked_val=d.get('cot_idx_m',{}).get('cm',{}).get('all'),lbl_color=COLOR_CM,bar_id=f'mcbar_cm_{s}',border_color=COLOR_CM+'66')
+    mc_st=make_metric_card('SMALL TRADERS · NET POSITION',c['st_net'],c['st_chg'],c['st_chg_pct'],d['spark']['st'],COLOR_ST,gauge_val=d['cot_idx']['st']['all'],sub_text="",ranked_val=d.get('cot_idx_m',{}).get('st',{}).get('all'),lbl_color=COLOR_ST,bar_id=f'mcbar_st_{s}',border_color=COLOR_ST+'66')
+    mc_oi=make_metric_card('OPEN INTEREST',c['oi'],c['oi_chg'],c['oi_chg_pct'],d['spark']['oi'],'#a0aac0',oi=True,gauge_val=d.get('oi_idx_all',50.0),second_val=d.get('oi_idx_1y'),second_label='1Y',sub_text=f"зміна: {fv(int(c['oi_chg']),True,sign=True)}",bar_id=f'mcbar_oi_{s}',border_color=COLOR_OI_BD)
     # v26 analysis calls — передаємо cot_idx для gauges, обгортка як у TFF
     _ci=d['cot_idx']
     analysis_panel=(f'<div class="panel tff-analysis-panel">'
@@ -1519,9 +1553,11 @@ def make_instrument_view(d,tff=None,disag=None):
                  f'<div class="hsel">'
                  f'<button class="tbl-scroll-btn" onclick="tblScroll(\'mini_tbl_{s}\',-1)">◀</button>'
                  f'<button class="tbl-scroll-btn" onclick="tblScroll(\'mini_tbl_{s}\',1)">▶</button>'
-                 f'<button class="hbtn active" data-n="10" onclick="setMiniHist(this,\'{s}\')">10</button>'
-                 f'<button class="hbtn" data-n="26" onclick="setMiniHist(this,\'{s}\')">26</button>'
-                 f'<button class="hbtn" data-n="52" onclick="setMiniHist(this,\'{s}\')">52</button>'
+                 f'<button class="hbtn active" data-n="26" onclick="setMiniHist(this,\'{s}\')">6 міс</button>'
+                 f'<button class="hbtn" data-n="52" onclick="setMiniHist(this,\'{s}\')">1 рік</button>'
+                 f'<button class="hbtn" data-n="156" onclick="setMiniHist(this,\'{s}\')">3 роки</button>'
+                 f'<button class="hbtn" data-n="260" onclick="setMiniHist(this,\'{s}\')">5 років</button>'
+                 f'<button class="hbtn" data-n="0" onclick="setMiniHist(this,\'{s}\')">Весь час</button>'
                  f'</div></div><div class="tb-scroll tb-mini" id="mini_tbl_{s}"></div></div>')
     # Ranked блок — окрема панель під стандартним перцентилем
     ranked_panel = _make_ranked_section(s, d.get('cot_idx_m',{}))
@@ -1530,15 +1566,15 @@ def make_instrument_view(d,tff=None,disag=None):
                     + pct_panel
                     + ranked_panel
                     + '</div>')
-    # v58: TradingView — окремим блоком на всю ширину зверху; під ним двоколонкова
-    # сітка: ліворуч картки 2×2, праворуч analysis + перцентиль. Bars/chart/table — нижче.
-    lg_top=(make_tv_col(s)
-            +f'<div class="lg-grid">'
+    # v66: зверху двоколонкова сітка (картки 2×2 | analysis + перцентиль),
+    # далі bars, chart, сезонність | TradingView, таблиця.
+    lg_top=(f'<div class="lg-grid">'
              f'<div class="lg-cards"><div class="mcards">{mc_ls}{mc_cm}{mc_st}{mc_oi}</div></div>'
              f'<div class="lg-side">{analysis_panel}{pct_combined}</div>'
              f'</div>')
+    # v66: сезонність | TradingView — між графіком ЧИСТІ ПОЗИЦІЇ і таблицею
     legacy_sec=(f'<div class="rpt-sec" id="rpt_legacy_{s}">'
-                +lg_top+bar_block+chart_block+table_block+'</div>')
+                +lg_top+bar_block+chart_block+make_tv_col(s)+table_block+'</div>')
     tff_sec  =make_tff_view(tff,s,make_reports_panel(s)) if has_tff else ''
     disag_sec=make_disag_view(disag,s,make_reports_panel(s)) if has_disag else ''
     # v22: приховуємо недоступні звіти повністю (замість disabled-кнопки)
@@ -1559,9 +1595,11 @@ def make_instrument_view(d,tff=None,disag=None):
         crop_btn = ''
         crop_sec = ''
     return(f'<div class="iview" id="iv_{s}" data-sid="{s}">'
-           f'<div class="report-tabs"><span class="rtab-lbl">ТИП ЗВІТУ:</span>'
+           # v67: grid 1fr auto 1fr — кнопки зліва, SM DIV строго по центру рядка
+           f'<div class="report-tabs"><div class="rtab-left"><span class="rtab-lbl">ТИП ЗВІТУ:</span>'
            f'<button class="rtab active" data-rtype="legacy" onclick="switchReport(\'{s}\',\'legacy\')">Legacy Report</button>'
-           +tff_btn+dg_btn+crop_btn+make_sm_div_badge(sm)+
+           +tff_btn+dg_btn+crop_btn+'</div>'
+           +f'<div class="rtab-mid">{make_sm_div_badge(sm)}</div><div class="rtab-right"></div>'
            f'</div>'+legacy_sec+tff_sec+disag_sec+crop_sec+'</div>')
 
 # ================================================================
@@ -2579,7 +2617,10 @@ table.dt tbody#dtBody tr:hover td.tb-date{box-shadow:inset 0 1px 0 rgba(255,255,
   inset 0 -1px 0 rgba(255,255,255,.25),inset 3px 0 0 var(--accent);}
 .tb-badge{font-size:.72em;padding:.12em .55em;border-radius:10px;font-weight:bold;}
 /* v44 */
-.tb-mini{max-height:none;border:none;border-radius:0;}
+.tb-mini{max-height:70vh;border:none;border-radius:0;}
+/* v65: MAX/MIN міні-таблиці sticky під шапкою (top виставляє tblMiniSticky) */
+.tb-mini table.dt tbody.tb-stats td{position:sticky;z-index:3;}
+.tb-mini table.dt tbody.tb-stats td.tb-date{z-index:5;}
 .tb-dash{padding:5px 14px;border:1px solid var(--accent);border-radius:3px;background:transparent;
   color:var(--accent);font-family:var(--f);font-size:12px;cursor:pointer;letter-spacing:.5px;}
 .tb-dash:hover{background:rgba(245,148,32,.15);}
@@ -3039,14 +3080,14 @@ function tblMiniRender(sid,n){
   // за краєм, до них доїжджають кнопками ◀ ▶ або горизонтальним скролом.
   const FIT=window._TBL_MINI_COLS||21,N=d.d.length;
   const LIM=window._TBL_MINI_IDX||FIT;
-  n=Math.min(n||10,N);
+  n=(n===0)?N:Math.min(n||26,N);  // v65: 0 = весь час
   _miniN[sid]=n;
   const SL=window._TBL_SPEC_L;
   const c=tblCalc(d,n,LIM,SL);
   box.innerHTML='<table class="dt">'+(window._TBL_MINI_THEAD||'')
     +'<tbody class="tb-stats">'+tblStatsRows(d,LIM,SL)+'</tbody>'
     +'<tbody>'+tblRowsHtml(d,n,LIM,c,SL)+'</tbody></table>';
-  requestAnimationFrame(function(){tblFitEl(box.querySelector('table'),box,FIT+1);});
+  requestAnimationFrame(function(){const t=box.querySelector('table');tblFitEl(t,box,FIT+1);tblMiniSticky(t);});
 }
 // ── Міні-таблиця TFF (LEV MONEY / ASSET MGR / DEALER / OPEN INTEREST) ──
 const _miniNT={};
@@ -3057,13 +3098,13 @@ function tblMiniRenderT(sid,n){
   if(!ST)return;
   const FIT=window._TBL_MINI_COLS_T||23,N=d.d.length;
   const LIM=window._TBL_MINI_IDX_T||FIT;
-  n=Math.min(n||10,N);
+  n=(n===0)?N:Math.min(n||26,N);  // v65: 0 = весь час
   _miniNT[sid]=n;
   const c=tblCalc(d,n,LIM,ST);
   box.innerHTML='<table class="dt">'+(window._TBL_MINI_THEAD_T||'')
     +'<tbody class="tb-stats">'+tblStatsRows(d,LIM,ST)+'</tbody>'
     +'<tbody>'+tblRowsHtml(d,n,LIM,c,ST)+'</tbody></table>';
-  requestAnimationFrame(function(){tblFitEl(box.querySelector('table'),box,FIT+1);});
+  requestAnimationFrame(function(){const t=box.querySelector('table');tblFitEl(t,box,FIT+1);tblMiniSticky(t);});
 }
 // ── Міні-таблиця Disaggregated ──
 const _miniNG={};
@@ -3074,13 +3115,13 @@ function tblMiniRenderG(sid,n){
   if(!SG)return;
   const FIT=window._TBL_MINI_COLS_G||23,N=d.d.length;
   const LIM=window._TBL_MINI_IDX_G||FIT;
-  n=Math.min(n||10,N);
+  n=(n===0)?N:Math.min(n||26,N);  // v65: 0 = весь час
   _miniNG[sid]=n;
   const c=tblCalc(d,n,LIM,SG);
   box.innerHTML='<table class="dt">'+(window._TBL_MINI_THEAD_G||'')
     +'<tbody class="tb-stats">'+tblStatsRows(d,LIM,SG)+'</tbody>'
     +'<tbody>'+tblRowsHtml(d,n,LIM,c,SG)+'</tbody></table>';
-  requestAnimationFrame(function(){tblFitEl(box.querySelector('table'),box,FIT+1);});
+  requestAnimationFrame(function(){const t=box.querySelector('table');tblFitEl(t,box,FIT+1);tblMiniSticky(t);});
 }
 function setMiniHistG(btn,sid){
   btn.parentNode.querySelectorAll('.hbtn').forEach(function(b){b.classList.remove('active');});
@@ -3096,6 +3137,16 @@ function setMiniHist(btn,sid){
   btn.parentNode.querySelectorAll('.hbtn').forEach(function(b){b.classList.remove('active');});
   btn.classList.add('active');
   tblMiniRender(sid,parseInt(btn.dataset.n));
+}
+// v65: у міні-таблиці рядки статистики (MAX/MIN…) липнуть під шапкою
+function tblMiniSticky(tbl){
+  if(!tbl)return;
+  const th=tbl.querySelector('thead');
+  let top=th?th.getBoundingClientRect().height:0;
+  tbl.querySelectorAll('tbody.tb-stats tr').forEach(function(tr){
+    tr.querySelectorAll('td').forEach(function(td){td.style.top=top+'px';});
+    top+=tr.getBoundingClientRect().height;
+  });
 }
 function tblFitEl(tbl,sc,cols){
   if(!tbl||!sc)return;
@@ -3191,13 +3242,18 @@ html,body{background:var(--bg);color:var(--t);font-family:var(--f);font-size:13p
 .dash-b{color:#4a9eff;}.dash-g{color:#20d483;}.dash-r{color:#f0515a;}
 .hdr-s{font-size:10px;color:var(--d);letter-spacing:1px;}
 .hdr-center{position:absolute;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;}
-.hdr-bc{font-size:11px;color:var(--d);}
-.hdr-bc-pill{display:inline-flex;align-items:center;gap:2px;background:rgba(52,61,90,.75);border:1px solid var(--bd);border-radius:20px;padding:3px 12px;backdrop-filter:blur(4px);}
+/* v66: великий breadcrumb — головний орієнтир у шапці */
+.hdr-bc{font-size:21px;line-height:1.2;color:var(--d);white-space:nowrap;}
+.hdr-bc-pill{display:inline-flex;align-items:center;gap:2px;background:rgba(52,61,90,.75);border:1px solid var(--bd);border-radius:24px;padding:6px 22px;backdrop-filter:blur(4px);}
 .hdr-bc span{color:#dde2ee;font-weight:bold;}
-.hdr-bc .bc-sep{color:#4a5580;margin:0 5px;font-size:12px;}
+.hdr-bc span.bc-inst{color:var(--accent);}
+.hdr-bc .bc-sep{color:#4a5580;margin:0 9px;font-size:22px;font-weight:normal;}
+@media(max-width:1250px){.hdr-bc{font-size:17px;}.hdr-bc .bc-sep{font-size:18px;margin:0 7px;}.hdr-bc-pill{padding:5px 16px;}}
+@media(max-width:1060px){.hdr-bc{font-size:14px;}.hdr-bc .bc-sep{font-size:14px;margin:0 5px;}.hdr-bc-pill{padding:4px 12px;}}
+/* вузький екран: breadcrumb окремим рядком під лого, щоб не налазив */
+@media(max-width:860px){.hdr{height:auto;min-height:var(--hdr-h);flex-wrap:wrap;padding-top:6px;padding-bottom:6px;}
+  .hdr-center{position:static;transform:none;order:3;width:100%;padding-top:6px;}}
 .hdr-r{text-align:right;font-size:11px;color:var(--d);line-height:2;}.hdr-r b{color:var(--t);}
-.tff-badge{display:inline-block;font-size:8px;padding:1px 5px;border-radius:2px;background:rgba(232,168,56,.2);color:#e8a838;border:1px solid #e8a83855;margin-left:6px;vertical-align:middle;}
-.dg-badge{display:inline-block;font-size:8px;padding:1px 5px;border-radius:2px;background:rgba(167,139,250,.2);color:#a78bfa;border:1px solid #a78bfa55;margin-left:4px;vertical-align:middle;}
 .auth-btn{padding:6px 16px;border:1px solid var(--g);border-radius:3px;background:transparent;color:var(--g);font-family:var(--f);font-size:11px;cursor:pointer;letter-spacing:1px;transition:all .15s;}
 .auth-btn:hover{background:rgba(32,212,131,.15);}.auth-btn.logged{border-color:var(--b);color:var(--b);}
 .sync-btn{padding:6px 10px;border:1px solid var(--bd);border-radius:3px;background:transparent;color:var(--d);font-family:var(--f);font-size:13px;cursor:pointer;transition:all .15s;}
@@ -3217,19 +3273,35 @@ html,body{background:var(--bg);color:var(--t);font-family:var(--f);font-size:13p
 .auth-msg.err{background:rgba(240,81,90,.15);border:1px solid var(--r);color:var(--r);}
 .auth-msg.ok{background:rgba(32,212,131,.15);border:1px solid var(--g);color:var(--g);}
 .auth-user{font-size:11px;color:var(--d);text-align:center;margin-bottom:12px;padding:10px;background:var(--bg3);border-radius:4px;}.auth-user b{color:var(--t);}
-.main-tabs{display:flex;gap:0;padding:0 24px;background:var(--bg2);border-bottom:2px solid var(--bd);}
-.mtab{padding:10px 20px;border:none;background:transparent;color:#b0bcd4;font-family:var(--f);font-size:12px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;letter-spacing:.5px;}
-.mtab:hover{color:var(--t);}.mtab.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:bold;}
+/* v66: навігація — три рівні як одна панель (спільний фон, тонкі роздільники,
+   однаковий горизонтальний відступ 24px, щоб ряди починались з однієї лінії) */
+.main-tabs{display:flex;gap:2px;padding:0 24px;background:var(--bg2);border-bottom:1px solid rgba(52,61,90,.55);}
+.mtab{padding:10px 18px;border:none;background:transparent;color:#b0bcd4;font-family:var(--f);font-size:12px;cursor:pointer;
+  border-bottom:3px solid transparent;margin-bottom:-1px;letter-spacing:.5px;border-radius:6px 6px 0 0;
+  transition:background .15s,color .15s,border-color .15s;}
+.mtab:hover{color:var(--t);background:rgba(255,255,255,.04);}
+.mtab.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:bold;}
 .main-sec{display:none;}.main-sec.active{display:block;}
-.ctabs{display:flex;gap:5px;padding:8px 24px;background:var(--bg2);border-bottom:1px solid var(--bd);flex-wrap:wrap;}
-.ctab{padding:5px 14px;border:1px solid var(--bd);border-radius:3px;cursor:pointer;color:#c0cce0;font-family:var(--f);font-size:12px;background:transparent;}
-.ctab:hover{border-color:var(--accent);color:#fff;}.ctab.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;}.tc{opacity:.5;font-size:9px;margin-left:3px;}
+.ctabs{display:flex;gap:6px;padding:10px 24px 8px;background:var(--bg2);flex-wrap:wrap;}
+.ctab{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border:1px solid transparent;border-radius:6px;cursor:pointer;
+  color:#c0cce0;font-family:var(--f);font-size:12px;background:rgba(255,255,255,.03);transition:all .15s;}
+.ctab:hover{background:rgba(255,255,255,.07);color:#fff;}
+.ctab.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 2px 10px rgba(245,148,32,.30);}
+.tc{display:inline-block;font-size:10px;line-height:1;padding:2px 6px;border-radius:8px;background:rgba(255,255,255,.08);color:var(--d);font-weight:normal;}
+.ctab.active .tc{background:rgba(0,0,0,.18);color:#000;}
 .catsec{display:none;}.catsec.active{display:block;}
-.itabs{display:flex;gap:4px;padding:7px 24px;background:var(--bg);border-bottom:1px solid var(--bd);flex-wrap:wrap;}
-.itab{padding:4px 12px;border:1px solid var(--bd);border-radius:3px;cursor:pointer;color:#b0bcd4;font-family:var(--f);font-size:11px;background:transparent;}
-.itab:hover{border-color:var(--accent);color:#fff;}.itab.active{background:var(--bg3);color:var(--accent);border-color:var(--accent);font-weight:bold;}
+.itabs{display:flex;gap:4px;padding:8px 24px 10px;background:var(--bg2);border-top:1px solid rgba(52,61,90,.35);
+  border-bottom:1px solid var(--bd);box-shadow:0 4px 12px rgba(0,0,0,.18);flex-wrap:wrap;}
+.itab{padding:6px 14px;border:1px solid transparent;border-radius:6px;cursor:pointer;color:#8f9bb5;font-family:var(--f);font-size:12px;
+  background:transparent;transition:all .15s;}
+.itab:hover{color:#fff;background:rgba(255,255,255,.05);}
+.itab.active{background:rgba(245,148,32,.12);color:var(--accent);border-color:rgba(245,148,32,.55);font-weight:bold;}
 .iviews{padding:16px 24px;}.iview{display:none;}.iview.active{display:block;}
-.report-tabs{display:flex;align-items:center;gap:6px;margin-bottom:14px;flex-wrap:wrap;}
+/* v67: SM DIV по центру — не зсувається від кількості кнопок звітів */
+.report-tabs{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px 12px;margin-bottom:14px;}
+.rtab-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;}
+.rtab-mid{display:flex;justify-content:center;}.rtab-mid .smdiv-badge{margin-left:0;}
+@media(max-width:900px){.report-tabs{grid-template-columns:1fr;}.rtab-mid{justify-content:flex-start;}.rtab-right{display:none;}}
 .rtab-lbl{font-size:9px;color:var(--d);letter-spacing:1px;}
 .rtab{padding:4px 12px;border:1px solid var(--bd);border-radius:3px;cursor:pointer;color:#b0bcd4;font-family:var(--f);font-size:11px;background:transparent;transition:all .15s;}
 .rtab:hover:not(.disabled){border-color:var(--accent);color:#fff;}.rtab.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;}.rtab.disabled{opacity:.3;cursor:not-allowed;}
@@ -3247,7 +3319,16 @@ html,body{background:var(--bg);color:var(--t);font-family:var(--f);font-size:13p
 /* v59: WEEKLY ΔNet всередині картки — фіксовані 26 тижнів */
 .mc-bar{height:130px;position:relative;margin-top:8px;border-top:1px solid var(--bd);padding-top:6px;}
 .mc-chg-wrap{margin-top:6px;font-size:12px;}.mc-wtag{font-size:9px;color:var(--d);margin-left:3px;}
-.mc-pct{font-size:10px;margin-top:2px;opacity:.85;}.mc-sub{font-size:10px;color:var(--d);margin-top:3px;}
+.mc-sub{font-size:10px;color:var(--d);margin-top:3px;}
+/* v67: зміна за тиждень + відсоток — одна плашка, два рядки */
+.mc-chgbox{display:inline-flex;flex-direction:column;gap:1px;padding:3px 8px;border-radius:4px;line-height:1.25;}
+.mc-chgbox.pos{background:rgba(32,212,131,.20);}.mc-chgbox.neg{background:rgba(240,81,90,.20);}
+.mc-chgbox .mc-pct{font-size:11px;opacity:.9;}
+/* v67: міні-графік net position у картці — заповнює місце між числом і gauges */
+.mc-inner.has-net .mc-left{flex:0 0 auto;}
+.mc-net{flex:1 1 auto;min-width:40px;height:76px;position:relative;align-self:center;}
+/* число в картці з міні-графіком масштабується трохи сильніше, щоб не витісняти gauges */
+.mc-inner.has-net .mc-val{font-size:clamp(18px,1.9vw,34px);}
 .mid{display:grid;grid-template-columns:1fr 180px 1fr;gap:8px;margin-bottom:12px;}
 /* v26 mid layout */
 /* v55: без sm-panel — pct_combined на всю ширину */
@@ -3256,7 +3337,7 @@ html,body{background:var(--bg);color:var(--t);font-family:var(--f);font-size:13p
    (картки 2×2 ліворуч | analysis + перцентиль праворуч) */
 /* v60: верх секції — сітка навпіл (сезонність | TradingView).
    Без даних сезонності .one-col робить графік на всю ширину, як було. */
-.top-split{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;}
+.top-split{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}
 .top-split.one-col{grid-template-columns:1fr;}
 .season-box{background:var(--bg2);border:1px solid var(--bd);border-radius:5px;padding:12px 14px;overflow:auto;overflow-x:auto;display:flex;flex-direction:column;}
 /* v61: заголовок + перемикач [Таблиця|Графік] в один рядок; панелі ділять решту висоти */
@@ -3316,7 +3397,8 @@ table.sn tbody tr.sn-brd .sn-mark{display:inline-block;}
 table.sn tbody tr:hover td{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),inset 0 -1px 0 rgba(255,255,255,.25);}
 table.sn tbody tr.sn-sep:hover td{box-shadow:none;}
 .sn-note{font-size:10px;color:var(--d);margin-top:6px;}
-.lg-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;align-items:stretch;}
+/* v67: пропорція карток і правої колонки — змінюйте --lg-left/--lg-right (напр. 60fr/40fr, 65fr/35fr) */
+.lg-grid{--lg-left:62fr;--lg-right:38fr;display:grid;grid-template-columns:minmax(0,var(--lg-left)) minmax(0,var(--lg-right));gap:10px;margin-bottom:12px;align-items:stretch;}
 .lg-cards{min-width:0;}
 .lg-cards .mcards{grid-template-columns:repeat(2,1fr);margin-bottom:0;}
 .lg-side{min-width:0;height:100%;display:flex;flex-direction:column;gap:10px;}
@@ -3324,6 +3406,20 @@ table.sn tbody tr.sn-sep:hover td{box-shadow:none;}
 .lg-side>.tff-analysis-panel{margin-bottom:0;}
 /* v59: нижні межі колонок вирівнюються — остання панель правої колонки добирає різницю */
 .lg-side>*:last-child{flex:1;}
+/* v67: рядки аналізу у вужчій правій колонці (--lg-right) — без фіксованих 620px,
+   шрифт значень масштабується з шириною, gauges COT ALL/3Y/1Y трохи менші */
+.lg-side .tff-a-row{padding:10px 12px;gap:10px;}
+.lg-side .tff-a-left{flex:1 1 auto;max-width:none;min-width:0;}
+.lg-side .tff-a-metrics{gap:10px;justify-content:space-between;flex-wrap:wrap;}
+.lg-side .tff-ag-item{min-width:0;}
+.lg-side .tff-a-metrics .ag-val{font-size:clamp(12px,.95vw,20px);white-space:nowrap;}
+.lg-side .tff-a-metrics .ag-bignet{font-size:clamp(13px,1.05vw,22px);}
+.lg-side .tff-a-metrics .ag-pct{display:block;font-size:10px;}
+.lg-side .tff-a-gauges{padding-left:10px;gap:4px!important;}
+.lg-side .tff-a-gauges svg{width:52px;height:52px;}
+/* v67: на середніх екранах картки з міні-графіком не вміщаються у 62% — одна колонка */
+@media(max-width:1200px){.lg-grid{grid-template-columns:1fr;}}
+@media(max-width:820px){.lg-cards .mcards{grid-template-columns:1fr;}}
 .pct-combined{display:flex;flex-direction:column;gap:8px;min-height:0;}
 .pct-combined>*:last-child{flex:1;}
 .tv-box{position:absolute;inset:0;border:1px solid var(--bd);border-radius:5px;overflow:hidden;}
@@ -3624,7 +3720,7 @@ def generate_html(data, tff_data=None, disag_data=None, crop_data=None):
         available=[i for i in instruments if i in data]
         if not available: continue
         act=' active'if first_cat else''
-        cat_tabs.append(f'<button class="ctab{act}" data-c="{cat}" onclick="selCat(\'{cat}\')">{cat}<span class="tc">({len(available)})</span></button>')
+        cat_tabs.append(f'<button class="ctab{act}" data-c="{cat}" onclick="selCat(\'{cat}\')">{cat}<span class="tc">{len(available)}</span></button>')
         inst_btns=''.join(f'<button class="itab" data-cat="{cat}" data-i="{i}" onclick="selInst(\'{cat}\',\'{i}\')">{disp(i)}</button>' for i in available)
         views=''.join(make_instrument_view(data[i], tff_data.get(i), disag_data.get(i)) for i in available)
         cat_sects.append(f'<div class="catsec{act}" id="cs_{cat}"><div class="itabs" id="itabs_{cat}">{inst_btns}</div><div class="iviews" id="iv_{cat}">{views}</div></div>')
@@ -3632,17 +3728,15 @@ def generate_html(data, tff_data=None, disag_data=None, crop_data=None):
     ov_html=make_overview_all(disag_data)
     tbl_html=make_table_tab(data, tff_data, disag_data)
     db='<span class="dash-b">DAS</span><span class="dash-g">HBO</span><span class="dash-r">ARD</span>'
-    badge=f' <span class="tff-badge">{len(tff_data)} TFF</span>' if tff_data else ''
-    dg_badge=f' <span class="dg-badge">{len(disag_data)} DG</span>' if disag_data else ''
     return(HTML_HEAD
            +f'<header class="hdr">'
            +f'<div class="hdr-left"><div class="hdr-t">COT {db}</div>'
-           +f'<div class="hdr-s">COMMITMENTS OF TRADERS — CFTC{badge}{dg_badge}</div></div>'
+           +f'<div class="hdr-s">COMMITMENTS OF TRADERS</div></div>'
            +f'<div class="hdr-center"><div class="hdr-bc" id="hdrBreadcrumb"></div></div>'
            +f'<div style="display:flex;align-items:center;gap:16px">'
            +f'<div class="hdr-r">Звіт: <b>{report_date}</b><br>Оновлено: {updated}</div>'
            +f'<button class="sync-btn" onclick="openSyncModal()" title="Синхронізація налаштувань">⇄</button>'
-           +f'<button class="auth-btn" id="authBtn" onclick="openAuth()">УВІЙТИ</button>'
+           # v65: кнопку «УВІЙТИ» тимчасово прибрано (оверлей/API/JS лишаються)
            +f'</div></header>'
            +f'<div class="main-tabs">'
            +f'<button class="mtab" data-mt="ov" onclick="selMain(\'ov\')">Overview</button>'
@@ -3770,20 +3864,20 @@ function switchReport(sid,type){
   if(type==='legacy'){
     filterRows(sid,10);
     if(typeof tblMiniRender==='function')
-      tblMiniRender(sid,(typeof _miniN!=='undefined'&&_miniN[sid])||10);
+      tblMiniRender(sid,(typeof _miniN!=='undefined'&&_miniN[sid])||26);
     setTimeout(()=>{drawMainChart(sid,n);drawBarsFor(sid,n);drawCardBars(sid);},30);
     // v55: TradingView — ліниво, один раз на секцію (патерн crop_embed_)
     tvInit('tv_'+sid);
   } else if(type==='tff'){
     filterTffRows(sid,10);
     if(typeof tblMiniRenderT==='function')
-      tblMiniRenderT(sid,(typeof _miniNT!=='undefined'&&_miniNT[sid])||10);
+      tblMiniRenderT(sid,(typeof _miniNT!=='undefined'&&_miniNT[sid])||26);
     setTimeout(()=>{drawTffChart(sid,n);drawTffBars(sid,n);drawTffCardBars(sid);},30);
     tvInit('tv_tff_'+sid);
   } else if(type==='dg'){
     filterDgRows(sid,10);
     if(typeof tblMiniRenderG==='function')
-      tblMiniRenderG(sid,(typeof _miniNG!=='undefined'&&_miniNG[sid])||10);
+      tblMiniRenderG(sid,(typeof _miniNG!=='undefined'&&_miniNG[sid])||26);
     setTimeout(()=>{drawDgChart(sid,n);drawDgBars(sid,n);drawDgCardBars(sid);},30);
     tvInit('tv_dg_'+sid);
   } else if(type==='crop'){
@@ -3837,11 +3931,48 @@ function drawBarsFor(sid,nWeeks){
   drawOneBar('barcv_st_'+sid,dates,d.sd.slice(-n),CL_ST,'rgba(15,18,28,.9)');
 }
 // v59: бари всередині карток — ЗАВЖДИ 26 тижнів, не залежать від перемикача періоду
+// v67: міні-графік net position у картці (52 тижні). Нуль «близько» (у діапазоні або
+// ≤30% розмаху від краю) — вісь до 0, пунктир на нулі, заливка до 0 (вище зелена, нижче червона);
+// інакше — вісь min..max і заливка до низу. Інстанси в NetChts, destroy перед перемальовуванням.
+const NetChts={};
+// opt.noZero — завжди вісь min..max без нульової лінії; opt.alpha — hex-альфа заливки
+function drawNetSpark(cvId,dates,data,color,opt){
+  opt=opt||{};
+  const cv=document.getElementById(cvId);if(!cv)return;
+  if(NetChts[cvId]){NetChts[cvId].destroy();delete NetChts[cvId];}
+  const vals=data.filter(v=>v!=null).map(Number).filter(v=>isFinite(v));if(!vals.length)return;
+  let mn=Math.min(...vals),mx=Math.max(...vals);const rng=(mx-mn)||Math.abs(mx)||1;
+  const near=!opt.noZero&&((mn<=0&&mx>=0)||(mn>0&&mn<=.3*rng)||(mx<0&&-mx<=.3*rng));
+  const pad=rng*.06;
+  let ymin=mn-pad,ymax=mx+pad;
+  if(near){ymin=Math.min(mn,0)-pad;ymax=Math.max(mx,0)+pad;}
+  const ds={data:data,borderColor:color,borderWidth:1.5,pointRadius:0,pointHoverRadius:3,tension:.3};
+  if(near){ds.fill={target:{value:0},above:'rgba(32,212,131,.18)',below:'rgba(240,81,90,.18)'};}
+  else{ds.fill='start';ds.backgroundColor=color+(opt.alpha||'2e');}
+  ds.spanGaps=true;
+  const zeroLine={id:'zeroLine',afterDatasetsDraw(ch){
+    if(!near)return;const y=ch.scales.y.getPixelForValue(0),a=ch.chartArea,c=ch.ctx;
+    c.save();c.strokeStyle='rgba(176,188,212,.45)';c.lineWidth=1;c.setLineDash([3,3]);
+    c.beginPath();c.moveTo(a.left,y);c.lineTo(a.right,y);c.stroke();c.restore();}};
+  NetChts[cvId]=new Chart(cv.getContext('2d'),{type:'line',data:{labels:dates,datasets:[ds]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:false},tooltip:{displayColors:false,backgroundColor:'#21263a',borderColor:'#343d5a',borderWidth:1,titleColor:'#dde2ee',bodyColor:'#dde2ee',titleFont:{family:'Courier New',size:9},bodyFont:{family:'Courier New',size:10},callbacks:{label:ctx=>opt.noZero?'OI: '+Math.round(ctx.parsed.y).toLocaleString('uk-UA'):'Net: '+fmtFull(ctx.parsed.y)}}},
+      scales:{x:{display:false},y:{display:false,min:ymin,max:ymax}}},
+    plugins:[zeroLine]});
+}
 function drawCardBars(sid){
   const d=_cd[sid];if(!d)return;
   const dates=d.dates.slice(-26);
   drawOneBar('mcbar_ls_'+sid,dates,d.ld.slice(-26),CL_LS,'rgba(240,81,90,.75)');
   drawOneBar('mcbar_cm_'+sid,dates,d.cd.slice(-26),CL_CM,'rgba(240,81,90,.75)');
+  // v67: міні-графіки net position — 52 тижні
+  const nd=d.dates.slice(-52);
+  drawNetSpark('mcnet_ls_'+sid,nd,d.ls.slice(-52),CL_LS);
+  drawNetSpark('mcnet_cm_'+sid,nd,d.cm.slice(-52),CL_CM);
+  drawNetSpark('mcnet_st_'+sid,nd,d.st.slice(-52),CL_ST);
+  // v67: OI — сірий, alpha .15, вісь min..max; 0 = немає даних OI → пропуск
+  if(d.oi)drawNetSpark('mcnet_oi_'+sid,nd,d.oi.slice(-52).map(v=>v||null),CL_OI,{noZero:true,alpha:'26'});
   drawOneBar('mcbar_st_'+sid,dates,d.sd.slice(-26),CL_ST,'rgba(15,18,28,.9)');
   // v61: OPEN INTEREST — сірий бар зростання, червоний спад
   if(d.oid)drawOneBar('mcbar_oi_'+sid,dates,d.oid.slice(-26),CL_OI,'rgba(240,81,90,.75)');
@@ -3890,6 +4021,13 @@ function drawTffCardBars(sid){
   const d=_tff[sid];if(!d)return;
   const dates=d.dates.slice(-26);
   drawOneTffBar('mcbar_tff_lev_'+sid,dates,d.lev_d.slice(-26),TFF_LEV);
+  // v67: міні-графіки net position — 52 тижні
+  const nd=d.dates.slice(-52);
+  drawNetSpark('mcnet_tff_lev_'+sid,nd,d.lev.slice(-52),TFF_LEV);
+  drawNetSpark('mcnet_tff_am_'+sid,nd,d.am.slice(-52),TFF_AM);
+  drawNetSpark('mcnet_tff_dl_'+sid,nd,d.dl.slice(-52),TFF_DL);
+  // v67: OI — сірий, alpha .15, вісь min..max; 0 = немає даних OI → пропуск
+  if(d.oi)drawNetSpark('mcnet_tff_oi_'+sid,nd,d.oi.slice(-52).map(v=>v||null),CL_OI,{noZero:true,alpha:'26'});
   drawOneTffBar('mcbar_tff_am_'+sid, dates,d.am_d.slice(-26), TFF_AM);
   drawOneTffBar('mcbar_tff_dl_'+sid, dates,d.dl_d.slice(-26), TFF_DL);
   // v61: OPEN INTEREST — сірий бар зростання, червоний спад
@@ -3939,6 +4077,13 @@ function drawDgCardBars(sid){
   const d=_dg[sid];if(!d)return;
   const dates=d.dates.slice(-26);
   drawOneDgBar('mcbar_dg_mm_'+sid,dates,d.mm_d.slice(-26),DG_MM);
+  // v67: міні-графіки net position — 52 тижні
+  const nd=d.dates.slice(-52);
+  drawNetSpark('mcnet_dg_mm_'+sid,nd,d.mm.slice(-52),DG_MM);
+  drawNetSpark('mcnet_dg_pm_'+sid,nd,d.pm.slice(-52),DG_PM);
+  drawNetSpark('mcnet_dg_sd_'+sid,nd,d.sd.slice(-52),DG_SD);
+  // v67: OI — сірий, alpha .15, вісь min..max; 0 = немає даних OI → пропуск
+  if(d.oi)drawNetSpark('mcnet_dg_oi_'+sid,nd,d.oi.slice(-52).map(v=>v||null),CL_OI,{noZero:true,alpha:'26'});
   drawOneDgBar('mcbar_dg_pm_'+sid,dates,d.pm_d.slice(-26),DG_PM);
   drawOneDgBar('mcbar_dg_sd_'+sid,dates,d.sd_d.slice(-26),DG_SD);
   // v61: OPEN INTEREST — сірий бар зростання, червоний спад
@@ -4141,7 +4286,7 @@ async function doAuthReg(){
     else showAuthMsg('ar-msg',data.error||'Помилка реєстрації',true);
   }catch(e){showAuthMsg('ar-msg','Сервер недоступний',true);}
 }
-async function doLogout(){await fetch('/api/logout',{method:'POST'});setLoggedOut();closeAuth();}
+async function doLogout(){try{await fetch('/api/logout',{method:'POST'});}catch(e){}setLoggedOut();closeAuth();}
 function setLoggedIn(email){
   _loggedIn=true;_userEmail=email;
   const btn=document.getElementById('authBtn');
@@ -4158,7 +4303,8 @@ function setLoggedOut(){
   document.getElementById('auth-logged').style.display='none';
   document.getElementById('auth-loggedout').style.display='';
 }
-fetch('/api/me').then(r=>r.json()).then(d=>{if(d.logged_in)setLoggedIn(d.email);}).catch(()=>{});
+// v66: під file:// (без Flask) сервера немає — запит не робимо, щоб не було помилки в консолі
+if(location.protocol!=='file:')fetch('/api/me').then(r=>r.json()).then(d=>{if(d.logged_in)setLoggedIn(d.email);}).catch(()=>{});
 
 // ── Breadcrumb (по центру хедера) ──────────────────────────────
 let _bcCat='',_bcInst='',_bcRpt='Legacy Report';
@@ -4166,7 +4312,7 @@ function updateBreadcrumb(){
   const el=document.getElementById('hdrBreadcrumb');if(!el)return;
   const parts=[
     _bcCat?`<span>${_bcCat}</span>`:'',
-    _bcInst?`<span class="bc-sep">›</span><span>${_bcInst}</span>`:'',
+    _bcInst?`<span class="bc-sep">›</span><span class="bc-inst">${_bcInst}</span>`:'',
     _bcRpt?`<span class="bc-sep">›</span><span>${_bcRpt}</span>`:'',
   ].filter(Boolean).join('');
   el.innerHTML=parts?`<span class="hdr-bc-pill">${parts}</span>`:'';
@@ -5316,12 +5462,15 @@ def main():
     OUTPUT_FILE.write_text(html, encoding='utf-8')
     kb=OUTPUT_FILE.stat().st_size/1024
     print(f"✅  Збережено: {OUTPUT_FILE}  ({kb:.0f} KB)")
-    FLASK_URL="http://localhost:5000"
-    print(f"🌐  Відкриваємо: {FLASK_URL}")
+    # v66: Flask локально не запущений — відкриваємо сам файл через file://
+    url=OUTPUT_FILE.resolve().as_uri()
+    print(f"🌐  Відкриваємо: {url}")
     import os
-    if not webbrowser.open(FLASK_URL):
+    try: opened=webbrowser.open(url)
+    except Exception: opened=False
+    if not opened:
         try: os.startfile(str(OUTPUT_FILE))
-        except: pass
+        except Exception: pass
     print(f"   Файл: {OUTPUT_FILE}")
     print("\n✨  Готово!\n")
 
