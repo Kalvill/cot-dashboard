@@ -42,6 +42,43 @@ DISAG_SHEET_TO_SID = {
 CHART_WEEKS=260; SPARK_WEEKS=26; HISTORY=52
 
 COLOR_LS='#4a9eff'; COLOR_CM='#20d483'; COLOR_ST='#f0515a'
+
+# Пороги екстремальних зон COT-індексу — єдине джерело для всього дашборду.
+# У CSS (HTML_HEAD) і JS (HTML_FOOT) підставляються в generate_html через _cot_subst().
+# Межі включно: ≤ COT_LOW — екстрем. лонг (зелений), ≥ COT_HIGH — екстрем. шорт (червоний).
+COT_LOW = 20; COT_HIGH = 80
+COT_COL_LONG = '#20d483'; COT_COL_SHORT = '#f0515a'; COT_COL_NEUTRAL = '#dde2ee'
+
+def cot_ext_zone(v):
+    """'low' (≤ COT_LOW), 'high' (≥ COT_HIGH) або '' — нейтральна зона."""
+    v = float(v)
+    if v <= COT_LOW:  return 'low'
+    if v >= COT_HIGH: return 'high'
+    return ''
+
+def cot_ext_color(v):
+    """Колір значення COT-індексу/перцентиля за зоною."""
+    return {'low': COT_COL_LONG, 'high': COT_COL_SHORT}.get(cot_ext_zone(v), COT_COL_NEUTRAL)
+
+def cot_ext_label(v):
+    """Підпис зони для перцентильних панелей."""
+    return {'low': 'екстрем. лонг', 'high': 'екстрем. шорт'}.get(cot_ext_zone(v), 'нейтральна зона')
+
+def cot_ext_lbl_color(v):
+    """Колір підпису зони: в екстремумах — колір зони, у нейтральній — тьмяний як раніше."""
+    return '#8090b0' if cot_ext_zone(v) == '' else cot_ext_color(v)
+
+def _cot_subst(s):
+    """Підставляє пороги в статичні рядки CSS/JS."""
+    return (s.replace('__COT_LOW__', str(COT_LOW)).replace('__COT_HIGH__', str(COT_HIGH))
+             .replace('__COT_HI_W__', str(100 - COT_HIGH)))
+
+def ov_cot_zone(v):
+    """Зона COT-індексу для Overview: (колір смужки, клас цифри, клас td)."""
+    z = cot_ext_zone(v)
+    if z == 'low':  return COT_COL_LONG, 'ov-cot-hi', 'cot-ext-low'
+    if z == 'high': return COT_COL_SHORT, 'ov-cot-lo', 'cot-ext-high'
+    return '#4a9eff', '', ''
 TFF_COLOR_LEV='#f0b429'; TFF_COLOR_AM='#4a9eff'; TFF_COLOR_DL='#20d483'
 
 # Disaggregated кольори (аналогічно TFF)
@@ -248,11 +285,10 @@ def make_gauge_svg(value,color,size=74,label='COT INDEX',emph_fs=None):
            f'<text x="{cx}" y="{val_y}" text-anchor="middle" font-family="Courier New,monospace" font-size="{val_fs}" font-weight="bold" fill="{color}">{val_txt}</text>'
            f'<text x="{cx}" y="{lbl_y}" text-anchor="middle" font-family="Courier New,monospace" font-size="{lbl_fs}" fill="{color}"{lbl_attr}>{label}</text></svg>')
 def gauge_color(value,oi=False):
-    if oi: return '#dde2ee'
-    v=float(value)
-    if v<15: return '#f0515a'
-    if v>85: return '#20d483'
-    return '#dde2ee'
+    # спільний колір усіх COT-гейджів (картки груп і рядки COT ALL/3Y/1Y):
+    # тільки за значенням через cot_ext_color; OI — завжди нейтральний
+    if oi: return COT_COL_NEUTRAL
+    return cot_ext_color(value)
 
 def make_metric_card(lbl,val,chg,chg_pct,spark_series,spark_color,oi=False,gauge_val=50.0,sub_text='COT Index: —',ranked_val=None,lbl_color='#fff',bar_id=None,border_color='var(--bd)',second_val=None,second_label='RANK'):
     # v67: second_val/second_label — другий gauge для OI (1Y); для груп другий gauge = ranked_val (RANK)
@@ -265,6 +301,7 @@ def make_metric_card(lbl,val,chg,chg_pct,spark_series,spark_color,oi=False,gauge
     # v67: одна плашка на зміну за тиждень і відсоток
     chg_cls='mc-chgbox '+('pos' if ci>0 else 'neg' if ci<0 else 'flat')
     val_str=(f'<span class="t">{fv(val)}</span>' if oi else f'<span class="{cc(val)}">{fv(val,sign=True)}</span>')
+    # колір гейджів картки — тільки за значенням (gauge_color), не за групою; OI завжди нейтральний
     gcol=gauge_color(gauge_val,oi=oi); g=make_gauge_svg(gauge_val,gcol,size=72,label='COT INDEX',emph_fs=13)
     # COT INDEX Ranked (M) — другий gauge поруч
     if not oi: second_val,second_label=ranked_val,'RANK'   # OI передає свій 1Y через second_val
@@ -763,8 +800,8 @@ def make_tff_analysis(tff):
 def make_tff_pct_panel(tff,s):
     ci=tff['cot_idx'];ini=ci['am']['all']
     ini_pos=min(max(ini,0),100)
-    ini_color='#f0515a'if ini<15 else('#20d483'if ini>85 else'#dde2ee')
-    ini_lbl='екстрем. шорт'if ini<15 else('екстрем. лонг'if ini>85 else'нейтральна зона')
+    ini_color=cot_ext_color(ini)
+    ini_lbl=cot_ext_label(ini)
     cj=json.dumps(ci,ensure_ascii=False)
     return(f'<div class="panel pct-panel"><div class="plbl">ПЕРЦЕНТИЛЬ (COT INDEX)</div>'
            f'<div class="pct-sel-row"><div class="psel-group">'
@@ -779,13 +816,13 @@ def make_tff_pct_panel(tff,s):
            f'<button class="pper" data-per="3m"  onclick="pperTffSel(this,\'{s}\')">3M</button>'
            f'</div></div>'
            f'<div class="pct-val-row"><span id="tff_pctval_{s}" style="font-size:16px;font-weight:bold;color:{ini_color}">{fp(ini)}</span>'
-           f'<span id="tff_pctlbl_{s}" style="font-size:11px;color:#8090b0;margin-left:8px;">— {ini_lbl}</span></div>'
+           f'<span id="tff_pctlbl_{s}" style="font-size:11px;color:{cot_ext_lbl_color(ini)};margin-left:8px;">— {ini_lbl}</span></div>'
            f'<div class="pbar-wrap"><div class="pbar-bg"><div class="pbar-lo"></div><div class="pbar-hi"></div>'
-           f'<div class="ptick" style="left:15%"></div><div class="ptick" style="left:85%"></div>'
-           f'<div class="pbar-mk" id="tff_pctmk_{s}" style="left:{ini_pos:.1f}%"></div></div>'
-           f'<div class="ptick-labels"><span class="ptlbl" style="left:15%">15%</span>'
+           f'<div class="ptick" style="left:{COT_LOW}%"></div><div class="ptick" style="left:{COT_HIGH}%"></div>'
+           f'<div class="pbar-mk" id="tff_pctmk_{s}" style="left:{ini_pos:.1f}%;background:{ini_color}"></div></div>'
+           f'<div class="ptick-labels"><span class="ptlbl" style="left:{COT_LOW}%">{COT_LOW}%</span>'
            f'<span id="tff_pctcur_{s}" class="ptlbl ptlbl-cur" style="left:{ini_pos:.1f}%">{fp(ini)}</span>'
-           f'<span class="ptlbl" style="left:85%">85%</span></div></div>'
+           f'<span class="ptlbl" style="left:{COT_HIGH}%">{COT_HIGH}%</span></div></div>'
            f'<div class="pbar-lb"><span>0%</span><span>50%</span><span>100%</span></div></div>'
            f'<script>_ci_tff["{s}"]={cj};</script>')
 
@@ -1219,8 +1256,8 @@ def make_disag_analysis(dg):
 def make_disag_pct_panel(dg,s):
     ci=dg['cot_idx'];ini=ci['mm']['all']
     ini_pos=min(max(ini,0),100)
-    ini_color='#f0515a'if ini<15 else('#20d483'if ini>85 else'#dde2ee')
-    ini_lbl='екстрем. шорт'if ini<15 else('екстрем. лонг'if ini>85 else'нейтральна зона')
+    ini_color=cot_ext_color(ini)
+    ini_lbl=cot_ext_label(ini)
     cj=json.dumps(ci,ensure_ascii=False)
     return(f'<div class="panel pct-panel"><div class="plbl">ПЕРЦЕНТИЛЬ (COT INDEX)</div>'
            f'<div class="pct-sel-row"><div class="psel-group">'
@@ -1235,13 +1272,13 @@ def make_disag_pct_panel(dg,s):
            f'<button class="pper" data-per="3m"  onclick="pperDgSel(this,\'{s}\')">3M</button>'
            f'</div></div>'
            f'<div class="pct-val-row"><span id="dg_pctval_{s}" style="font-size:16px;font-weight:bold;color:{ini_color}">{fp(ini)}</span>'
-           f'<span id="dg_pctlbl_{s}" style="font-size:11px;color:#8090b0;margin-left:8px;">— {ini_lbl}</span></div>'
+           f'<span id="dg_pctlbl_{s}" style="font-size:11px;color:{cot_ext_lbl_color(ini)};margin-left:8px;">— {ini_lbl}</span></div>'
            f'<div class="pbar-wrap"><div class="pbar-bg"><div class="pbar-lo"></div><div class="pbar-hi"></div>'
-           f'<div class="ptick" style="left:15%"></div><div class="ptick" style="left:85%"></div>'
-           f'<div class="pbar-mk" id="dg_pctmk_{s}" style="left:{ini_pos:.1f}%"></div></div>'
-           f'<div class="ptick-labels"><span class="ptlbl" style="left:15%">15%</span>'
+           f'<div class="ptick" style="left:{COT_LOW}%"></div><div class="ptick" style="left:{COT_HIGH}%"></div>'
+           f'<div class="pbar-mk" id="dg_pctmk_{s}" style="left:{ini_pos:.1f}%;background:{ini_color}"></div></div>'
+           f'<div class="ptick-labels"><span class="ptlbl" style="left:{COT_LOW}%">{COT_LOW}%</span>'
            f'<span id="dg_pctcur_{s}" class="ptlbl ptlbl-cur" style="left:{ini_pos:.1f}%">{fp(ini)}</span>'
-           f'<span class="ptlbl" style="left:85%">85%</span></div></div>'
+           f'<span class="ptlbl" style="left:{COT_HIGH}%">{COT_HIGH}%</span></div></div>'
            f'<div class="pbar-lb"><span>0%</span><span>50%</span><span>100%</span></div></div>'
            f'<script>_ci_dg["{s}"]={cj};</script>')
 
@@ -1428,8 +1465,8 @@ def _make_ranked_section(s, cot_m):
     ini = cot_m.get('ls',{}).get('all')
     if ini is None: ini = 50.0  # v67: 0 — валідне значення, не підміняємо на 50
     ini_pos=min(max(ini,0),100)
-    ini_color='#f0515a'if ini<15 else('#20d483'if ini>85 else'#dde2ee')
-    ini_lbl='екстрем. шорт'if ini<15 else('екстрем. лонг'if ini>85 else'нейтральна зона')
+    ini_color=cot_ext_color(ini)
+    ini_lbl=cot_ext_label(ini)
     return(f'<div class="panel pct-panel" id="pctm_panel_{s}">'
            f'<div class="plbl" style="margin-bottom:6px">COT INDEX RANKED (M)</div>'
            f'<div class="pct-sel-row"><div class="psel-group">'
@@ -1445,14 +1482,14 @@ def _make_ranked_section(s, cot_m):
            f'</div></div>'
            f'<div class="pct-val-row">'
            f'<span id="pctmval_{s}" style="font-size:16px;font-weight:bold;color:{ini_color}">{ini:.1f}%</span>'
-           f'<span id="pctmcls_{s}" style="font-size:11px;color:#8090b0;margin-left:8px;">— {ini_lbl}</span>'
+           f'<span id="pctmcls_{s}" style="font-size:11px;color:{cot_ext_lbl_color(ini)};margin-left:8px;">— {ini_lbl}</span>'
            f'</div>'
            f'<div class="pbar-wrap"><div class="pbar-bg"><div class="pbar-lo"></div><div class="pbar-hi"></div>'
-           f'<div class="ptick" style="left:15%"></div><div class="ptick" style="left:85%"></div>'
-           f'<div class="pbar-mk" id="pctmmk_{s}" style="left:{ini_pos:.1f}%;background:#e8a838"></div></div>'
-           f'<div class="ptick-labels"><span class="ptlbl" style="left:15%">15%</span>'
+           f'<div class="ptick" style="left:{COT_LOW}%"></div><div class="ptick" style="left:{COT_HIGH}%"></div>'
+           f'<div class="pbar-mk" id="pctmmk_{s}" style="left:{ini_pos:.1f}%;background:{ini_color}"></div></div>'
+           f'<div class="ptick-labels"><span class="ptlbl" style="left:{COT_LOW}%">{COT_LOW}%</span>'
            f'<span id="pctmcur_{s}" class="ptlbl ptlbl-cur" style="left:{ini_pos:.1f}%">{ini:.1f}%</span>'
-           f'<span class="ptlbl" style="left:85%">85%</span></div></div>'
+           f'<span class="ptlbl" style="left:{COT_HIGH}%">{COT_HIGH}%</span></div></div>'
            f'<div class="pbar-lb"><span>0%</span><span>50%</span><span>100%</span></div></div>')
 
 def _make_ranked_block(s, cot_m, default_group='ls'):
@@ -1462,8 +1499,8 @@ def _make_ranked_block(s, cot_m, default_group='ls'):
     ini_group = default_group
     ini = cot_m.get(ini_group,{}).get('all') or 50.0
     ini_pos=min(max(ini,0),100)
-    ini_color='#f0515a'if ini<15 else('#20d483'if ini>85 else'#dde2ee')
-    ini_lbl='екстрем. шорт'if ini<15 else('екстрем. лонг'if ini>85 else'нейтральна зона')
+    ini_color=cot_ext_color(ini)
+    ini_lbl=cot_ext_label(ini)
     return(f'<div class="panel pct-panel" id="pctm_panel_{s}" style="margin-top:8px">'
            f'<div class="plbl">ПЕРЦЕНТИЛЬ (COT INDEX RANKED M)</div>'
            f'<div class="pct-sel-row"><div class="psel-group">'
@@ -1479,14 +1516,14 @@ def _make_ranked_block(s, cot_m, default_group='ls'):
            f'</div></div>'
            f'<div class="pct-val-row">'
            f'<span id="pctmval_{s}" style="font-size:16px;font-weight:bold;color:{ini_color}">{ini:.1f}%</span>'
-           f'<span id="pctmcls_{s}" style="font-size:11px;color:#8090b0;margin-left:8px;">— {ini_lbl}</span>'
+           f'<span id="pctmcls_{s}" style="font-size:11px;color:{cot_ext_lbl_color(ini)};margin-left:8px;">— {ini_lbl}</span>'
            f'</div>'
            f'<div class="pbar-wrap"><div class="pbar-bg"><div class="pbar-lo"></div><div class="pbar-hi"></div>'
-           f'<div class="ptick" style="left:15%"></div><div class="ptick" style="left:85%"></div>'
-           f'<div class="pbar-mk" id="pctmmk_{s}" style="left:{ini_pos:.1f}%"></div></div>'
-           f'<div class="ptick-labels"><span class="ptlbl" style="left:15%">15%</span>'
+           f'<div class="ptick" style="left:{COT_LOW}%"></div><div class="ptick" style="left:{COT_HIGH}%"></div>'
+           f'<div class="pbar-mk" id="pctmmk_{s}" style="left:{ini_pos:.1f}%;background:{ini_color}"></div></div>'
+           f'<div class="ptick-labels"><span class="ptlbl" style="left:{COT_LOW}%">{COT_LOW}%</span>'
            f'<span id="pctmcur_{s}" class="ptlbl ptlbl-cur" style="left:{ini_pos:.1f}%">{ini:.1f}%</span>'
-           f'<span class="ptlbl" style="left:85%">85%</span></div></div>'
+           f'<span class="ptlbl" style="left:{COT_HIGH}%">{COT_HIGH}%</span></div></div>'
            f'<div class="pbar-lb"><span>0%</span><span>50%</span><span>100%</span></div></div>')
 
 def make_instrument_view(d,tff=None,disag=None):
@@ -1506,8 +1543,8 @@ def make_instrument_view(d,tff=None,disag=None):
     # sm_bar() лишається: він ще потрібен для колонок SM DIV у Legacy-таблиці.
     # v16: панель ЗВІТИ видалена з усіх видів
     ini=d['cot_idx']['ls']['all'];ini_pos=min(max(ini,0),100)
-    ini_color='#f0515a'if ini<15 else('#20d483'if ini>85 else'#dde2ee')
-    ini_lbl='екстрем. шорт'if ini<15 else('екстрем. лонг'if ini>85 else'нейтральна зона')
+    ini_color=cot_ext_color(ini)
+    ini_lbl=cot_ext_label(ini)
     cj=json.dumps(d['cot_idx'],ensure_ascii=False)
     pct_panel=(f'<div class="panel pct-panel"><div class="plbl">ПЕРЦЕНТИЛЬ (COT INDEX)</div>'
                f'<div class="pct-sel-row"><div class="psel-group">'
@@ -1522,13 +1559,13 @@ def make_instrument_view(d,tff=None,disag=None):
                f'<button class="pper" data-per="3m" onclick="pperSel(this,\'{s}\')">3M</button>'
                f'</div></div>'
                f'<div class="pct-val-row"><span id="pctval_{s}" style="font-size:16px;font-weight:bold;color:{ini_color}">{fp(ini)}</span>'
-               f'<span id="pctlbl_{s}" style="font-size:11px;color:#8090b0;margin-left:8px;">— {ini_lbl}</span></div>'
+               f'<span id="pctlbl_{s}" style="font-size:11px;color:{cot_ext_lbl_color(ini)};margin-left:8px;">— {ini_lbl}</span></div>'
                f'<div class="pbar-wrap"><div class="pbar-bg"><div class="pbar-lo"></div><div class="pbar-hi"></div>'
-               f'<div class="ptick" style="left:15%"></div><div class="ptick" style="left:85%"></div>'
-               f'<div class="pbar-mk" id="pctmk_{s}" style="left:{ini_pos:.1f}%"></div></div>'
-               f'<div class="ptick-labels"><span class="ptlbl" style="left:15%">15%</span>'
+               f'<div class="ptick" style="left:{COT_LOW}%"></div><div class="ptick" style="left:{COT_HIGH}%"></div>'
+               f'<div class="pbar-mk" id="pctmk_{s}" style="left:{ini_pos:.1f}%;background:{ini_color}"></div></div>'
+               f'<div class="ptick-labels"><span class="ptlbl" style="left:{COT_LOW}%">{COT_LOW}%</span>'
                f'<span id="pctcur_{s}" class="ptlbl ptlbl-cur" style="left:{ini_pos:.1f}%">{fp(ini)}</span>'
-               f'<span class="ptlbl" style="left:85%">85%</span></div></div>'
+               f'<span class="ptlbl" style="left:{COT_HIGH}%">{COT_HIGH}%</span></div></div>'
                f'<div class="pbar-lb"><span>0%</span><span>50%</span><span>100%</span></div></div>'
                    + f'<script>_ci["{s}"]={cj};_ci_m["{s}"]={json.dumps(d.get("cot_idx_m",{}),ensure_ascii=False)};</script>')
     cj2=json.dumps(d['chart'],ensure_ascii=False)
@@ -1664,7 +1701,7 @@ def make_overview_tab():
             return f'<td class="ov-num {cls}">{s2}{v2:.1f}%</td>'
         def pct_bar(v,lo=15,hi=85):
             if v is None: return ''
-            pct=min(max(v/100,0),1);color='#20d483'if v<20 else('#f0515a'if v>80 else'#4a9eff')
+            pct=min(max(v/100,0),1);color=ov_cot_zone(v)[0]
             return f'<div class="ov-bar-bg"><div class="ov-bar-fill" style="width:{pct*100:.1f}%;background:{color}"></div></div>'
         def cot_td(sid_,grp):
             # клітинка COT з data-атрибутами всіх періодів для JS-перемикача
@@ -1675,8 +1712,8 @@ def make_overview_tab():
                 try: return f'{float(x):.0f}'
                 except: return ''
             init=v_all if v_all is not None else 0
-            _cls = 'ov-cot-lo' if init>80 else ('ov-cot-hi' if init<20 else '')
-            return (f'<td class="ov-cot-cell-td" data-cotgrp="{grp}" '
+            _, _cls, _tdcls = ov_cot_zone(init)
+            return (f'<td class="ov-cot-cell-td {_tdcls}" data-cotgrp="{grp}" '
                     f'data-all="{_f(da)}" data-3y="{_f(d3y)}" data-1y="{_f(d1y)}" '
                     f'data-6m="{_f(d6)}" data-3m="{_f(d3)}">'
                     f'<div class="ov-cot-cell">{pct_bar(init)}'
@@ -1916,9 +1953,8 @@ def _ov2_cot(v):
     if v is None: return '<td class="ov-num d">—</td>'
     try: p = max(0.0, min(100.0, float(v) * 100))
     except: return '<td class="ov-num d">—</td>'
-    color = '#20d483' if p < 20 else ('#f0515a' if p > 80 else '#4a9eff')
-    cls = 'ov-cot-hi' if p < 20 else ('ov-cot-lo' if p > 80 else '')
-    return (f'<td><div class="ov-cot-cell">'
+    color, cls, tdcls = ov_cot_zone(p)
+    return (f'<td class="{tdcls}"><div class="ov-cot-cell">'
             f'<div class="ov-bar-bg"><div class="ov-bar-fill" '
             f'style="width:{p:.1f}%;background:{color}"></div></div>'
             f'<span class="ov-cot-val {cls}">{p:.0f}%</span></div></td>')
@@ -2004,9 +2040,8 @@ def _ov_cot_td(per, grp):
     try: init = float(init_raw)
     except (TypeError, ValueError): init = 0.0
     pct = min(max(init, 0), 100)
-    color = '#20d483' if init < 20 else ('#f0515a' if init > 80 else '#4a9eff')
-    cls = 'ov-cot-lo' if init > 80 else ('ov-cot-hi' if init < 20 else '')
-    return (f'<td class="ov-cot-cell-td" data-cotgrp="{grp}" '
+    color, cls, tdcls = ov_cot_zone(init)
+    return (f'<td class="ov-cot-cell-td {tdcls}" data-cotgrp="{grp}" '
             f'data-all="{_f(init_raw)}" data-3y="{_f(per.get("3y"))}" '
             f'data-1y="{_f(per.get("1y"))}" data-6m="{_f(per.get("6m"))}" '
             f'data-3m="{_f(per.get("3m"))}">'
@@ -3485,9 +3520,14 @@ table.sn tbody tr.sn-sep:hover td{box-shadow:none;}
 .psel:hover,.pper:hover,.psm:hover,.ppm:hover{border-color:var(--accent);color:#fff;}.psel.active,.pper.active,.psm.active,.ppm.active{background:var(--bg3);color:var(--accent);border-color:var(--accent);}
 .pct-val-row{margin-bottom:8px;}
 .pbar-wrap{position:relative;margin-bottom:3px;}.pbar-bg{background:var(--bg3);border-radius:3px;height:18px;position:relative;overflow:hidden;}
-.pbar-lo{position:absolute;left:0;top:0;height:100%;background:rgba(240,81,90,.3);width:15%;}.pbar-hi{position:absolute;right:0;top:0;height:100%;background:rgba(32,212,131,.3);width:15%;}
+.pbar-lo{position:absolute;left:0;top:0;height:100%;background:rgba(32,212,131,.3);width:__COT_LOW__%;}.pbar-hi{position:absolute;right:0;top:0;height:100%;background:rgba(240,81,90,.3);width:__COT_HI_W__%;}
 .ptick{position:absolute;top:0;width:2px;height:100%;background:rgba(255,255,255,.25);}
-.pbar-mk{position:absolute;top:2px;width:4px;height:14px;background:var(--g);border-radius:2px;transform:translateX(-50%);transition:left .3s;}
+.pbar-mk{position:absolute;top:2px;width:4px;height:14px;background:var(--g);border-radius:2px;transform:translateX(-50%);transition:left .3s;z-index:2;}
+/* підписи всередині екстремальних зон шкали перцентиля (маркер — поверх) */
+.pbar-lo::after,.pbar-hi::after{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  font-family:var(--f);font-size:10px;letter-spacing:1px;text-transform:uppercase;opacity:.85;pointer-events:none;z-index:1;}
+.pbar-lo::after{content:'LONG';color:#20d483;}
+.pbar-hi::after{content:'SHORT';color:#f0515a;}
 .ptick-labels{position:relative;height:16px;margin-top:2px;}.ptlbl{position:absolute;transform:translateX(-50%);font-size:8px;color:var(--d);transition:left .3s;}.ptlbl-cur{color:var(--t);font-weight:bold;}
 .pbar-lb{display:flex;justify-content:space-between;font-size:8px;color:var(--d);margin-top:12px;}
 .chartbox{background:var(--bg2);border:1px solid var(--bd);border-radius:5px;padding:14px 16px;margin-bottom:12px;}
@@ -3603,6 +3643,11 @@ table.ht tbody.mm-tbody tr.mm-yr td{opacity:.78;}
 .ov-cot-val{font-size:.8em!important;font-weight:bold;min-width:2.6em!important;}
 .ov-cot-hi{color:#20d483!important;}
 .ov-cot-lo{color:#f0515a!important;}
+/* екстремальні зони COT-індексу в Overview: лише напівпрозорий фон клітинки */
+.ov-table td.cot-ext-low{background:rgba(32,212,131,.14);}
+.ov-table td.cot-ext-high{background:rgba(240,81,90,.14);}
+.ov-table tbody tr:hover td.cot-ext-low{background:rgba(32,212,131,.22);}
+.ov-table tbody tr:hover td.cot-ext-high{background:rgba(240,81,90,.22);}
 .ov-fav{cursor:pointer;color:#4a5580;margin-right:7px;font-size:13px;user-select:none;transition:color .15s,transform .15s;display:inline-block;}
 .ov-fav:hover{color:#f0b429;transform:scale(1.2);}
 .ov-fav.on{color:#f0b429;text-shadow:0 0 6px rgba(240,180,41,.6);}
@@ -3728,7 +3773,7 @@ def generate_html(data, tff_data=None, disag_data=None, crop_data=None):
     ov_html=make_overview_all(disag_data)
     tbl_html=make_table_tab(data, tff_data, disag_data)
     db='<span class="dash-b">DAS</span><span class="dash-g">HBO</span><span class="dash-r">ARD</span>'
-    return(HTML_HEAD
+    return(_cot_subst(HTML_HEAD)
            +f'<header class="hdr">'
            +f'<div class="hdr-left"><div class="hdr-t">COT {db}</div>'
            +f'<div class="hdr-s">COMMITMENTS OF TRADERS</div></div>'
@@ -3748,10 +3793,18 @@ def generate_html(data, tff_data=None, disag_data=None, crop_data=None):
            +f'<div class="main-sec active" id="ms_cot"><div class="ctabs">{"".join(cat_tabs)}</div>{"".join(cat_sects)}</div>'
            +f'<div class="main-sec" id="ms_crop">{make_crop_tab(crop_data) if crop_data else ""}</div>'
            +f'<div class="footer">COT DASHBOARD &bull; CFTC LEGACY + TFF + DISAGGREGATED &bull; {updated}</div>'
-           +AUTH_MODAL_HTML+OV2_CSS+OV2_JS+HTML_FOOT)
+           +AUTH_MODAL_HTML+OV2_CSS+OV2_JS
+           +_cot_subst(HTML_FOOT))
 
 HTML_FOOT = """
 <script>
+const COT_LOW=__COT_LOW__,COT_HIGH=__COT_HIGH__;   // підставляються з Python (_cot_subst)
+const COT_COL_LONG='#20d483',COT_COL_SHORT='#f0515a',COT_COL_NEUTRAL='#dde2ee';
+// зони COT-індексу/перцентиля — межі включно, як cot_ext_zone() у Python
+function cotZone(v){return v<=COT_LOW?'low':v>=COT_HIGH?'high':'';}
+function cotZoneCol(v){const z=cotZone(v);return z==='low'?COT_COL_LONG:z==='high'?COT_COL_SHORT:COT_COL_NEUTRAL;}
+function cotZoneLbl(v){const z=cotZone(v);return z==='low'?'— екстрем. лонг':z==='high'?'— екстрем. шорт':'— нейтральна зона';}
+function cotZoneLblCol(v){return cotZone(v)===''?'#8090b0':cotZoneCol(v);}
 const CL_LS='#4a9eff',CL_CM='#20d483',CL_ST='#f0515a';
 const TFF_LEV='#e8a838',TFF_AM='#4a9eff',TFF_DL='#20d483';
 const DG_MM='#a78bfa',DG_PM='#20d483',DG_SD='#f0b429';
@@ -4111,15 +4164,15 @@ function updatePctBar(sid){
 }
 function setPctBar(sid,pfx,val){
   const pos=Math.min(Math.max(val,0),100);
-  const col=val<15?'#f0515a':val>85?'#20d483':'#dde2ee';
-  const lbl=val<15?'— екстрем. шорт':val>85?'— екстрем. лонг':'— нейтральна зона';
+  const col=cotZoneCol(val);
+  const lbl=cotZoneLbl(val);
   const mk=document.getElementById(pfx+'pctmk_'+sid);
   const valEl=document.getElementById(pfx+'pctval_'+sid);
   const lblEl=document.getElementById(pfx+'pctlbl_'+sid);
   const curEl=document.getElementById(pfx+'pctcur_'+sid);
-  if(mk)mk.style.left=pos+'%';
+  if(mk){mk.style.left=pos+'%';mk.style.background=col;}
   if(valEl){valEl.style.color=col;valEl.textContent=val.toFixed(1)+'%';}
-  if(lblEl)lblEl.textContent=lbl;
+  if(lblEl){lblEl.textContent=lbl;lblEl.style.color=cotZoneLblCol(val);}
   if(curEl){curEl.style.left=pos+'%';curEl.textContent=val.toFixed(1)+'%';}
 }
 
@@ -4137,21 +4190,21 @@ function updateMPctBar(sid){
     const vEl=document.getElementById('pctmval_'+sid);
     const lEl=document.getElementById('pctmcls_'+sid);
     const cEl=document.getElementById('pctmcur_'+sid);
-    if(mk)mk.style.left='50%';
+    if(mk){mk.style.left='50%';mk.style.background=COT_COL_NEUTRAL;}
     if(vEl){vEl.style.color='#8090b0';vEl.textContent='—';}
-    if(lEl)lEl.textContent='— немає даних';
+    if(lEl){lEl.textContent='— немає даних';lEl.style.color='#8090b0';}
     if(cEl){cEl.style.left='50%';cEl.textContent='—';}
     return;
   }
   const pos=Math.min(Math.max(val,0),100);
-  const col=val<15?'#f0515a':val>85?'#20d483':'#dde2ee';
-  const lbl=val<15?'— екстрем. шорт':val>85?'— екстрем. лонг':'— нейтральна зона';
+  const col=cotZoneCol(val);
+  const lbl=cotZoneLbl(val);
   const vEl=document.getElementById('pctmval_'+sid);
   const lEl=document.getElementById('pctmcls_'+sid);
   const cEl=document.getElementById('pctmcur_'+sid);
-  if(mk)mk.style.left=pos+'%';
+  if(mk){mk.style.left=pos+'%';mk.style.background=col;}
   if(vEl){vEl.style.color=col;vEl.textContent=val!=null?val.toFixed(1)+'%':'—';}
-  if(lEl)lEl.textContent=lbl;
+  if(lEl){lEl.textContent=lbl;lEl.style.color=cotZoneLblCol(val);}
   if(cEl){cEl.style.left=pos+'%';cEl.textContent=val!=null?val.toFixed(1)+'%':'—';}
 }
 
@@ -4515,12 +4568,16 @@ function ovApplyPer(){
     const cell=td.querySelector('.ov-cot-cell');
     if(!cell) return;
     if(raw===''||raw==null){
+      td.classList.remove('cot-ext-low','cot-ext-high');
       cell.innerHTML='<span class="ov-cot-val d">—</span>';
       return;
     }
     const v=parseFloat(raw);
-    const color=v<20?'#20d483':v>80?'#f0515a':'#4a9eff';
-    const cls=v<20?'ov-cot-hi':v>80?'ov-cot-lo':'';
+    const lo=v<=COT_LOW,hi=v>=COT_HIGH;
+    const color=lo?'#20d483':hi?'#f0515a':'#4a9eff';
+    const cls=lo?'ov-cot-hi':hi?'ov-cot-lo':'';
+    td.classList.toggle('cot-ext-low',lo);
+    td.classList.toggle('cot-ext-high',hi);
     const pct=Math.min(Math.max(v,0),100);
     cell.innerHTML='<div class="ov-bar-bg"><div class="ov-bar-fill" style="width:'+pct.toFixed(1)+'%;background:'+color+'"></div></div>'
       +'<span class="ov-cot-val '+cls+'">'+v.toFixed(0)+'%</span>';
