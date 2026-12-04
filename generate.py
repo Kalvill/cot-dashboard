@@ -163,6 +163,14 @@ CATEGORIES={
     'Агро':    ['CORN','WHEAT','SOYBEAN','SOYBEAN_MEAL','SOYBEAN_OIL','SUGAR','COFFEE','COCOA','COTTON','RICE','OJ','LUMBER','CATTLE'],
     'Крипто':  ['BTC','BTC_MICRO','BTC_NANO','ETH_CASH','ETH_MICRO','ETH_NANO'],
 }
+# Зведені сторінки крипто-груп: три контракти одного базового активу.
+# Групи НЕ змішуються. base — sid, з якого беремо сезонність і TradingView-тікер.
+CRYPTO_GROUPS={
+    'BTC_GRP':{'label':'BTC-група','ov':'BTC-група (BTC · Micro · Nano)','cat':'Крипто',
+               'members':['BTC','BTC_MICRO','BTC_NANO'],'base':'BTC'},
+    'ETH_GRP':{'label':'ETH-група','ov':'ETH-група (ETH · Micro · Nano)','cat':'Крипто',
+               'members':['ETH_CASH','ETH_MICRO','ETH_NANO'],'base':'ETH_CASH'},
+}
 OVERVIEW_TO_SID={'DXY':'DXY','EUR':'EUR','GBP':'GBP','CAD':'CAD','JPY':'JPY','AUD':'AUD','NZD':'NZD','CHF':'CHF','GOLD':'GOLD','SILVER':'SILVER','COPPER':'COPPER','PLATINUM':'PLATINUM','PALLADIUM':'PALLADIUM','SP500':'SP500','S&P500':'SP500','NASDAQ':'NASDAQ','DOW_30':'DOW_30','DOW 30':'DOW_30','RUSSELL2K':'RUSSELL2K','VIX':'VIX','WTI_CRUDE':'WTI_CRUDE','WTI CRUDE':'WTI_CRUDE','BRENT':'BRENT','NAT_GAS':'NAT_GAS','NAT GAS':'NAT_GAS','CORN':'CORN','WHEAT':'WHEAT','SOYBEAN':'SOYBEAN','SOYBEAN_MEAL':'SOYBEAN_MEAL','SOYBEAN MEAL':'SOYBEAN_MEAL','SOYBEAN_OIL':'SOYBEAN_OIL','SOYBEAN OIL':'SOYBEAN_OIL','SUGAR':'SUGAR','COFFEE':'COFFEE','COCOA':'COCOA','COTTON':'COTTON','RICE':'RICE','OJ':'OJ','LUMBER':'LUMBER','CATTLE':'CATTLE','BTC':'BTC','BTC_NANO':'BTC_NANO','BTC NANO':'BTC_NANO','BTC_MICRO':'BTC_MICRO','BTC MICRO':'BTC_MICRO','ETH_CASH':'ETH_CASH','ETH CASH':'ETH_CASH','ETH_MICRO':'ETH_MICRO','ETH MICRO':'ETH_MICRO','ETH_NANO':'ETH_NANO','ETH NANO':'ETH_NANO'}
 COL={'date':1,'ls_cl':4,'ls_cs':5,'ls_pct':6,'ls_net':8,'cm_cl':11,'cm_cs':12,'cm_pct':13,'cm_net':15,'st_cl':18,'st_cs':19,'st_pct':20,'st_net':22}
 DATA_START_ROW=5
@@ -1658,6 +1666,8 @@ def make_overview_tab():
             except: pass
         return max(vals) if vals else 0.0
     _MX_OI=_colmax('oi_chg_pct'); _MX_AL=_colmax('acc_ls'); _MX_AC=_colmax('acc_cm')
+    _crypto_sids={m for g in CRYPTO_GROUPS.values() for m in g['members']}
+    _crypto_last=None   # позиція після останнього крипто-рядка
     for item in OVERVIEW_TABLE:
         if isinstance(item,tuple) and item[0]=='_meta': rep_date=item[1];today_date=item[2];continue
         if isinstance(item,tuple) and item[0]=='_group': rows_html.append(f'<tr class="ov-group"><td colspan="19">{item[1]}</td></tr>');continue
@@ -1810,6 +1820,14 @@ def make_overview_tab():
                          f'{sm_td(d["sm_div_6m"])}'
                          f'{sm_td(d["sm_div_3m"])}'
                          f'<td>{crowded_fmt(d.get("crowded"))}</td></tr>')
+        if s_ in _crypto_sids: _crypto_last=len(rows_html)
+    # Під рядками крипто-інструментів — посилання на зведені сторінки груп.
+    # Клас ov-group: при сортуванні ховаються і не нумеруються, як заголовки груп.
+    if _crypto_last is not None:
+        _links=[f'<tr class="ov-group ov-glink"><td colspan="19">'
+                f'<span class="ov-glink-a" onclick="grpGo(\'{gid}\')">{g["ov"]} ›</span></td></tr>'
+                for gid,g in CRYPTO_GROUPS.items()]
+        rows_html[_crypto_last:_crypto_last]=_links
     # v27: клікабельні заголовки для сортування
     thead=(f'<thead><tr>'
            f'<th class="ov-idx-th">#</th>'
@@ -2327,7 +2345,7 @@ def _tbl_assets_bar(dataset):
     return '<div class="tb-assets">' + ''.join(sel_parts) + '</div>', first_sid
 
 
-def _tbl_heads(groups, extra=None, inject=None):
+def _tbl_heads(groups, extra=None, inject=None, pair=False):
     """Шапка таблиці + скорочена шапка до OPEN INTEREST + spec колонок.
 
     extra — [(назва групи, колір, [(група-джерело, підпис, підпис у шапці), ...])]:
@@ -2371,13 +2389,17 @@ def _tbl_heads(groups, extra=None, inject=None):
             bl = f'border-left:2px solid {gcol}55;' if k == 0 else ''
             if kind == 'net':   # NET-колонка обведена рамкою кольору групи
                 bl = f'border-left:2px solid {gcol};border-right:2px solid {gcol};'
+                # pair (сторінка крипто-групи): NET + вставлений COT — один блок,
+                # права лінія переходить на COT-колонку
+                if pair and add: bl = f'border-left:2px solid {gcol};'
             th = f'<th class="tb-s" style="{bl}">{lbl}</th>'
             r2 += th
             if in_mini:
                 m2 += th; mini_cols += 1; mini_idx.append(gi)
             gi += 1
         for ix, head_lbl in add:   # вставлені колонки — в кінці своєї групи
-            m2 += f'<th class="tb-s" style="">{head_lbl}</th>'
+            pst = f'border-right:2px solid {gcol};' if pair else ''
+            m2 += f'<th class="tb-s" style="{pst}">{head_lbl}</th>'
             mini_cols += 1; mini_idx.append(ix)
         if gname == MINI_LAST: in_mini = False
     thead = f'<thead><tr class="tb-r1">{r1}</tr><tr class="tb-r2">{r2}</tr></thead>'
@@ -2430,6 +2452,73 @@ DISAG_TBL_GROUPS = [
 DISAG_TBL_COLS = [c for _g, _c, cols in DISAG_TBL_GROUPS for c in cols]
 
 
+# ================================================================
+# Зведена сторінка крипто-групи (BTC-група / ETH-група)
+# ================================================================
+def _grp_src_spec(groups, inj, sm_extra):
+    """Опис колонок сторінки групи для одного джерела (Legacy / TFF / Disag).
+
+    th    — шапка горизонтального режиму (як у міні-таблиці, до OPEN INTEREST + SM DIV);
+    idx   — індекси колонок payload у тому ж порядку (ними ж рахуємо tblCalc);
+    parts — три групи учасників для вертикального режиму: колонки + підписи
+            (включно з вставленою COT-колонкою, як у міні-таблиці);
+    oi/sm — індекси колонок OPEN INT і SM DIV (sm = None, якщо в джерелі його немає)."""
+    _th, mini_thead, _mc, _spec, mini_idx = _tbl_heads(groups, sm_extra, inj, pair=True)
+    flat = [(g, lbl) for g, _c, cols in groups for _ci, lbl, _k in cols]
+    def fx(g, l):
+        return next((i for i, (gg, ll) in enumerate(flat) if gg == g and ll == l), None)
+    parts = []
+    pc = {}   # індекс COT-колонки пари NET+COT -> колір групи (права лінія блоку)
+    for gname, gcol, cols in groups[:3]:
+        base = fx(gname, cols[0][1])
+        idx = [base + k for k in range(len(cols))]
+        lbl = [l for _ci, l, _k in cols]
+        for tgt, src_g, src_l, head in inj:
+            if tgt != gname: continue
+            ix = fx(src_g, src_l)
+            if ix is not None: idx.append(ix); lbl.append(head); pc[ix] = gcol
+        parts.append({'n': gname, 'c': gcol, 'idx': idx, 'lbl': lbl})
+    return {'th': mini_thead, 'idx': mini_idx, 'parts': parts, 'pc': pc,
+            'oi': fx('OPEN INTEREST', 'OPEN INT'),
+            'sm': fx('SM / FLOW / CYCLE', 'SM DIV') if sm_extra else None}
+
+
+def make_group_view(gid, data, tff_data, disag_data):
+    """Сторінка групи: [Legacy|TFF|Disag] → сезонність | TradingView → таблиці.
+    Таблиці рендерить JS (grpRender) з тих самих payload, що й міні-таблиця."""
+    g = CRYPTO_GROUPS[gid]
+    mem = g['members']
+    srcs = [('leg', 'Legacy Report', data), ('tff', 'TFF Report', tff_data),
+            ('dg', 'Disaggregated', disag_data)]
+    btns = ''.join(
+        f'<button class="rtab{" active" if k == "leg" else ""}" data-rtype="{k}" '
+        f'onclick="grpReport(\'{gid}\',\'{k}\')">{t}</button>'
+        for k, t, ds in srcs if any(m in (ds or {}) for m in mem))
+    per_btns = ''.join(
+        f'<button class="hbtn{" active" if n == 26 else ""}" data-gn="{n}" '
+        f'onclick="grpPer(\'{gid}\',{n})">{t}</button>' for t, n in (('3 міс', 13), ('6 міс', 26), ('1 рік', 52)))
+    mode_btns = (f'<div class="psel-group gp-mode">'
+                 f'<button class="psel active" data-gm="h" onclick="grpMode(\'{gid}\',\'h\')">Горизонтально</button>'
+                 f'<button class="psel" data-gm="v" onclick="grpMode(\'{gid}\',\'v\')">Вертикально</button></div>')
+    table_block = (f'<div class="htable-wrap gp-wrap"><div class="htable-hdr">'
+                   f'<span>ТИЖНЕВА СТАТИСТИКА ПОЗИЦІЙ · {g["label"].upper()}</span>'
+                   f'<div class="hsel">{mode_btns}<span class="gp-sep"></span>{per_btns}</div></div>'
+                   f'<div class="gp-body" id="gp_body_{gid}"></div></div>')
+    return (f'<div class="iview gview" id="iv_{gid}" data-gid="{gid}">'
+            f'<div class="report-tabs"><div class="rtab-left"><span class="rtab-lbl">ТИП ЗВІТУ:</span>'
+            f'{btns}</div><div class="rtab-mid"></div><div class="rtab-right"></div></div>'
+            + make_tv_col(g['base'], 'grp_') + table_block + '</div>')
+
+
+def grp_js_config():
+    """Конфіг груп для JS: підписи, учасники з назвами, базовий sid."""
+    out = {}
+    for gid, g in CRYPTO_GROUPS.items():
+        out[gid] = {'lbl': g['label'], 'cat': g['cat'], 'base': g['base'],
+                    'm': [{'s': m, 'n': disp(m)} for m in g['members']]}
+    return out
+
+
 def make_table_tab(data, tff_data=None, dg_data=None):
     """Вкладка TABLE — перемикач джерела, селектор активів, повна таблиця."""
     if not data:
@@ -2473,6 +2562,12 @@ def make_table_tab(data, tff_data=None, dg_data=None):
     EXTRA_L = [MINI_EXTRA_SM] + _mini_cot_tail(TBL_GROUPS)
     EXTRA_T = _mini_cot_tail(TFF_TBL_GROUPS)
     EXTRA_G = _mini_cot_tail(DISAG_TBL_GROUPS)
+    # Сторінка крипто-групи: ті самі колонки, що в міні-таблиці, до OPEN INTEREST
+    # включно, + одна колонка SM DIV (є лише в Legacy). Шапку будує той самий _tbl_heads.
+    GRP_SM = [('SM DIV', '#a78bfa', [('SM / FLOW / CYCLE', 'SM DIV', 'SM DIV')])]
+    grp_spec = {'leg': _grp_src_spec(TBL_GROUPS, INJ_L, GRP_SM),
+                'tff': _grp_src_spec(TFF_TBL_GROUPS, INJ_T, None),
+                'dg':  _grp_src_spec(DISAG_TBL_GROUPS, INJ_G, None)}
     thead,  mini_thead,  mini_cols,  spec,  mini_idx  = _tbl_heads(TBL_GROUPS, EXTRA_L, INJ_L)
     theadT, mini_theadT, mini_colsT, specT, mini_idxT = _tbl_heads(TFF_TBL_GROUPS, EXTRA_T, INJ_T)
     theadG, mini_theadG, mini_colsG, specG, mini_idxG = _tbl_heads(DISAG_TBL_GROUPS, EXTRA_G, INJ_G)
@@ -2528,7 +2623,8 @@ def make_table_tab(data, tff_data=None, dg_data=None):
                'window._TBL_MINI_IDX_T=' + json.dumps(mini_idxT, separators=(',', ':')) + ';'
                'window._TBL_FIRST_L=' + json.dumps(first_sid or '') + ';'
                'window._TBL_FIRST_T=' + json.dumps(first_sidT or '') + ';'
-               'window._TBL_FIRST=' + json.dumps(first_sid or '') + ';</script>')
+               'window._TBL_FIRST=' + json.dumps(first_sid or '') + ';'
+               'window._GRP_SPEC=' + json.dumps(grp_spec, ensure_ascii=False, separators=(',', ':')) + ';</script>')
     data_js = '<script>' + ''.join(payloads) + '</script>'
 
     src_sw = ('<div class="tb-src">'
@@ -3227,6 +3323,293 @@ window.tblInit=function(){
 """
 
 
+GRP_CSS = """
+<style>
+/* ── Зведена сторінка крипто-групи ── */
+.gp-sep{width:1px;background:var(--bd);margin:0 6px;align-self:stretch;}
+.gp-body{padding:10px 12px 12px;}
+.gp-ttl{font-size:13px;font-weight:bold;color:#fff;letter-spacing:1px;margin:14px 0 6px;}
+.gp-ttl:first-child{margin-top:0;}
+.gp-ttl .gp-sub{font-size:11px;color:var(--d);font-weight:normal;margin-left:8px;letter-spacing:.5px;}
+.gp-empty{padding:14px;color:var(--d);font-size:12px;border:1px dashed var(--bd);border-radius:5px;}
+.gp-scroll{border:1px solid var(--bd);border-radius:5px;}
+/* висоту вікна (≈13/26/52 рядки) виставляє grpApplyHeight */
+.gp-scroll.tb-mini{max-height:none;}
+/* hover: лінії як у Overview (rgba(255,255,255,.25) + смужка accent біля дати)
+   і легкий inset-шар — він малюється ПОВЕРХ фону, тож градієнти клітинок видно */
+.gp-scroll table.dt tbody tr:hover td{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.25),inset 0 -1px 0 rgba(255,255,255,.25),
+             inset 0 0 0 9999px rgba(255,255,255,.06);}
+.gp-scroll table.dt tbody tr:hover td:first-child{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.25),inset 0 -1px 0 rgba(255,255,255,.25),
+             inset 3px 0 0 var(--accent),inset 0 0 0 9999px rgba(255,255,255,.06);}
+/* правий закріплений блок OPEN INTEREST / SM DIV (right виставляє grpStickRight) */
+table.dt td[data-gr]{position:sticky;z-index:2;background:#0b0d13;}
+table.dt th[data-gr]{z-index:5;}
+table.dt td[data-gr0],table.dt th[data-gr0]{border-left:2px solid #4a5580;}
+table.dt th.gp-na{color:var(--d);font-weight:normal;}
+/* кнопка групи біля breadcrumb (контейнер має pointer-events:none) */
+.bc-grp-btn{pointer-events:auto;margin-left:10px;vertical-align:middle;padding:5px 14px;
+  border:1px solid var(--accent);border-radius:3px;background:transparent;color:var(--accent);
+  font-family:var(--f);font-size:12px;font-weight:bold;letter-spacing:.5px;cursor:pointer;}
+.bc-grp-btn:hover{background:rgba(245,148,32,.15);}
+/* рядки-посилання на групи в Overview */
+.ov-table .ov-group.ov-glink td{background:var(--bg2);font-size:12px;letter-spacing:.5px;padding:6px 10px 6px 34px;}
+.ov-glink-a{color:var(--accent);font-weight:bold;cursor:pointer;}
+.ov-glink-a:hover{text-decoration:underline;}
+</style>
+"""
+
+GRP_JS = """
+<script>
+// ── Зведена сторінка крипто-групи (BTC-група / ETH-група) ──
+// Обчислення й кольори — ті самі функції, що й у міні-таблиці (tblCalc/tblCell/tblRowsHtml).
+const GRP_FS_MIN=11;        // менше не стискаємо — далі горизонтальний скрол
+const GRP_RPT={leg:'Legacy Report',tff:'TFF Report',dg:'Disaggregated'};
+let _grpCur='';             // активна група; '' — звичайна сторінка інструмента
+const _grpSrc={};           // gid -> 'leg' | 'tff' | 'dg'
+let _grpMode='h',_grpN=26;
+try{
+  const m=localStorage.getItem('grp_mode');if(m==='h'||m==='v')_grpMode=m;
+  const n=parseInt(localStorage.getItem('grp_n'),10);if(n===13||n===26||n===52)_grpN=n;
+}catch(e){}
+
+function grpOf(sid){
+  const G=window._GRP||{};
+  for(const g in G)if(G[g].m.some(function(x){return x.s===sid;}))return g;
+  return '';
+}
+function grpPayload(src){
+  if(src==='tff')return(typeof _tblT!=='undefined')?_tblT:{};
+  if(src==='dg') return(typeof _tblG!=='undefined')?_tblG:{};
+  return(typeof _tbl!=='undefined')?_tbl:{};
+}
+function grpSpecS(src){
+  return src==='tff'?window._TBL_SPEC_T:(src==='dg'?window._TBL_SPEC_G:window._TBL_SPEC_L);
+}
+// 'dd.mm.yyyy' -> yyyymmdd (число, для join по даті й сортування)
+function grpKey(ds){const p=String(ds).split('.');return +(p[2]+p[1]+p[0]);}
+function grpFmtKey(k){const s=String(k);return s.slice(6,8)+'.'+s.slice(4,6)+'.'+s.slice(0,4);}
+function grpRgb(hex){return parseInt(hex.slice(1,3),16)+','+parseInt(hex.slice(3,5),16)+','+parseInt(hex.slice(5,7),16);}
+
+// Відкрити сторінку групи (кнопка біля breadcrumb, рядок у Overview)
+function grpGo(gid){
+  const G=window._GRP||{},g=G[gid];if(!g)return;
+  const view=document.getElementById('iv_'+gid);if(!view)return;
+  tvDestroyAll();
+  document.querySelectorAll('.mtab').forEach(function(t){t.classList.toggle('active',t.dataset.mt==='cot');});
+  document.querySelectorAll('.main-sec').forEach(function(s){s.classList.toggle('active',s.id==='ms_cot');});
+  document.querySelectorAll('.ctab').forEach(function(t){t.classList.toggle('active',t.dataset.c===g.cat);});
+  document.querySelectorAll('.catsec').forEach(function(s){s.classList.toggle('active',s.id==='cs_'+g.cat);});
+  document.querySelectorAll('.itab[data-cat="'+g.cat+'"]').forEach(function(b){b.classList.remove('active');});
+  const box=document.getElementById('iv_'+g.cat);
+  if(box)box.querySelectorAll('.iview').forEach(function(v){v.classList.remove('active');});
+  view.classList.add('active');
+  _grpCur=gid;
+  _bcCat=g.cat;_bcInst=g.lbl;
+  let src=_grpSrc[gid]||'leg';
+  if(!view.querySelector('.rtab[data-rtype="'+src+'"]')){
+    const b=view.querySelector('.rtab[data-rtype]');src=b?b.dataset.rtype:'leg';
+  }
+  grpReport(gid,src);
+  tvInit('tv_grp_'+g.base);      // лінива ініціалізація, як на сторінці інструмента
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+// Перемикач типу звіту. Віджет TV спільний для всіх звітів групи — не чіпаємо.
+function grpReport(gid,src){
+  const view=document.getElementById('iv_'+gid);if(!view)return;
+  _grpSrc[gid]=src;
+  view.querySelectorAll('.rtab[data-rtype]').forEach(function(b){b.classList.toggle('active',b.dataset.rtype===src);});
+  _bcRpt=GRP_RPT[src]||'';
+  updateBreadcrumb();
+  grpRender(gid);
+}
+function grpMode(gid,m){
+  _grpMode=m;
+  try{localStorage.setItem('grp_mode',m);}catch(e){}
+  grpRender(gid);
+}
+// 3/6/12 міс — лише висота вікна (≈13/26/52 рядки), без перерендеру; скрол — на верх
+function grpPer(gid,n){
+  _grpN=n;
+  try{localStorage.setItem('grp_n',String(n));}catch(e){}
+  grpSyncBtns(document.getElementById('iv_'+gid));
+  grpApplyHeight(document.getElementById('gp_body_'+gid),true);
+}
+// max-height вікна = шапка + N реальних рядків (виміряних після підгонки шрифту)
+function grpApplyHeight(box,toTop){
+  if(!box)return;
+  box.querySelectorAll('.gp-scroll').forEach(function(sc){
+    const t=sc.querySelector('table');if(!t)return;
+    const th=t.tHead?t.tHead.getBoundingClientRect().height:0;
+    const tb=t.tBodies[0],r=tb&&tb.rows[0];
+    const rh=r?r.getBoundingClientRect().height:0;
+    if(!(rh>0))return;
+    // + рамка і горизонтальний скролбар (offsetHeight - clientHeight), щоб він не з'їдав рядок
+    const extra=Math.max(sc.offsetHeight-sc.clientHeight,2);
+    sc.style.maxHeight=Math.ceil(th+rh*_grpN+extra)+'px';
+    if(toTop)sc.scrollTop=0;
+  });
+}
+function grpSyncBtns(view){
+  if(!view)return;
+  view.querySelectorAll('.gp-mode .psel').forEach(function(b){b.classList.toggle('active',b.dataset.gm===_grpMode);});
+  view.querySelectorAll('.hbtn[data-gn]').forEach(function(b){b.classList.toggle('active',+b.dataset.gn===_grpN);});
+}
+
+function grpRender(gid){
+  const G=window._GRP||{},g=G[gid];
+  const box=document.getElementById('gp_body_'+gid);if(!g||!box)return;
+  grpSyncBtns(document.getElementById('iv_'+gid));
+  const src=_grpSrc[gid]||'leg';
+  const SP=(window._GRP_SPEC||{})[src],S=grpSpecS(src),P=grpPayload(src);
+  if(!SP||!S){box.innerHTML='<div class="gp-empty">Немає даних у цьому звіті</div>';return;}
+  // спільна шкала дат трьох контрактів (join по даті звіту), найновіші зверху
+  const C=g.m.map(function(m){return{s:m.s,nm:m.n,d:P[m.s]||null};});
+  const set=new Set();
+  C.forEach(function(c){if(c.d)c.d.d.forEach(function(x){set.add(grpKey(x));});});
+  // ВСЯ історія; період 3/6/12 міс задає тільки висоту вікна (grpApplyHeight)
+  const keys=Array.from(set).sort(function(a,b){return b-a;});
+  C.forEach(function(c){
+    if(!c.d)return;
+    const k=c.d.d.length;
+    c.k=k;
+    c.calc=tblCalc(c.d,k,SP.idx,S);   // ті самі діапазони/градієнти, що в міні-таблиці
+    c.pos={};SP.idx.forEach(function(ci,p){c.pos[ci]=p;});
+    c.row={};for(let i=0;i<k;i++)c.row[grpKey(c.d.d[i])]=i;
+  });
+  box.innerHTML=(_grpMode==='v')?grpVertHtml(SP,S,C,keys):grpHorHtml(SP,S,C);
+  requestAnimationFrame(function(){grpFitAll(box,true);});
+}
+function grpFitAll(box,toTop){
+  if(!box)return;
+  box.querySelectorAll('.gp-scroll').forEach(function(sc){
+    const t=sc.querySelector('table');if(t)grpFit(t,sc);
+  });
+  grpApplyHeight(box,toTop);
+}
+// ── Горизонтальний режим: три таблиці одна під одною ──
+function grpHorHtml(SP,S,C){
+  return C.map(function(c){
+    const ttl='<div class="gp-ttl">'+c.nm+'</div>';
+    if(!c.d)return ttl+'<div class="gp-empty">Немає даних у цьому звіті</div>';
+    if(!c.k)return ttl+'<div class="gp-empty">Немає даних у цьому звіті</div>';
+    const parts=[];
+    for(let i=0;i<c.k;i++){
+      parts.push('<tr><td class="tb-date">'+c.d.d[i]+'</td>');
+      SP.idx.forEach(function(ci){parts.push(grpCell(c,S,ci,i,SP));});
+      parts.push('</tr>');
+    }
+    return ttl+'<div class="tb-scroll tb-mini gp-scroll"><table class="dt">'+SP.th
+      +'<tbody>'+parts.join('')+'</tbody></table></div>';
+  }).join('');
+}
+// одна клітинка контракту c для колонки payload ci у рядку i (undefined -> «—»)
+function grpCell(c,S,ci,i,SP){
+  const p=c.pos[ci],sp=S[ci];
+  const v=(i==null)?null:((c.d.c[ci]||[])[i]);
+  return grpPair(tblCell(sp.k,v==null?null:v,c.calc.mx[p],sp.s,c.calc.rg[p],sp.c,sp.i,sp.n,sp.ct),sp,ci,SP);
+}
+// NET + COT — один блок: у NET лишаємо тільки ліву лінію, праву переносимо на COT
+function grpPair(html,sp,ci,SP){
+  const pc=SP&&SP.pc?SP.pc[ci]:null;
+  if(sp.k==='net'&&SP&&SP.pc)html=html.replace(/border-right:2px solid [^;]*;/,'');
+  if(pc)html=grpAddStyle(html,'border-right:2px solid '+pc+';');
+  return html;
+}
+function grpAddStyle(html,css){
+  if(/^<td[^>]*style="/.test(html))return html.replace('style="','style="'+css);
+  return html.replace(/^<td/,'<td style="'+css+'"');
+}
+// клітинка правого закріпленого блоку: непрозорий фон під тінтом + маркер data-gr
+function grpSticky(html,first){
+  html=html.replace(/background:(rgba\\([^)]*\\))/g,'background:linear-gradient($1,$1),#0b0d13');
+  return html.replace(/^<td/,'<td data-gr="1"'+(first?' data-gr0="1"':''));
+}
+// ── Вертикальний режим: таблиця на кожну групу учасників ──
+function grpVertHtml(SP,S,C,keys){
+  const right=[['OPEN INTEREST','#a0aac0',SP.oi]];
+  if(SP.sm!=null)right.push(['SM DIV','#a78bfa',SP.sm]);
+  const ND='<td class="d">—</td>';
+  return SP.parts.map(function(pt){
+    const rgb=grpRgb(pt.c);
+    const gbg='background:linear-gradient(rgba('+rgb+',.18),rgba('+rgb+',.18)),#12141b;color:#fff;';
+    let r1='<th class="tb-corner" rowspan="2">ДАТА</th>',r2='';
+    C.forEach(function(c){
+      const w=c.d?pt.idx.length:1;
+      r1+='<th colspan="'+w+'" class="tb-g" style="'+gbg+'border-left:2px solid '+pt.c+'">'+c.nm+'</th>';
+      if(!c.d){r2+='<th class="tb-s gp-na" style="border-left:2px solid '+pt.c+'">Немає даних у цьому звіті</th>';return;}
+      pt.idx.forEach(function(ci,k){
+        let bl=(k===0)?'border-left:2px solid '+pt.c+';':'';
+        if(S[ci].k==='net')bl='border-left:2px solid '+pt.c+';';      // пара NET+COT
+        if(SP.pc&&SP.pc[ci])bl+='border-right:2px solid '+pt.c+';';
+        r2+='<th class="tb-s" style="'+bl+'">'+pt.lbl[k]+'</th>';
+      });
+    });
+    right.forEach(function(r,ri){
+      const rr=grpRgb(r[1]);
+      r1+='<th colspan="'+C.length+'" class="tb-g" data-gr="1"'+(ri===0?' data-gr0="1"':'')
+        +' style="background:linear-gradient(rgba('+rr+',.18),rgba('+rr+',.18)),#12141b;color:#fff">'+r[0]+'</th>';
+      C.forEach(function(c,k){
+        r2+='<th class="tb-s" data-gr="1"'+(ri===0&&k===0?' data-gr0="1"':'')+'>'+c.nm+'</th>';
+      });
+    });
+    const rows=keys.map(function(key){
+      let h='<tr><td class="tb-date">'+grpFmtKey(key)+'</td>';
+      C.forEach(function(c){
+        if(!c.d){h+=ND;return;}
+        const i=c.row[key];
+        pt.idx.forEach(function(ci){h+=grpCell(c,S,ci,i,SP);});
+      });
+      right.forEach(function(r,ri){
+        C.forEach(function(c,k){
+          h+=grpSticky(c.d?grpCell(c,S,r[2],c.row[key],SP):ND,ri===0&&k===0);
+        });
+      });
+      return h+'</tr>';
+    }).join('');
+    return '<div class="gp-ttl" style="color:'+pt.c+'">'+pt.n+'</div>'
+      +'<div class="tb-scroll tb-mini gp-scroll"><table class="dt"><thead><tr class="tb-r1">'+r1
+      +'</tr><tr class="tb-r2">'+r2+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
+  }).join('');
+}
+// Шрифт підганяємо під ширину (tblFitEl), але не дрібніше GRP_FS_MIN
+function grpFit(t,sc){
+  const tr=t.querySelector('tbody tr');
+  tblFitEl(t,sc,tr?tr.children.length:1);
+  if((parseFloat(t.style.fontSize)||0)<GRP_FS_MIN){
+    t.style.fontSize=GRP_FS_MIN+'px';
+    const h1=t.querySelector('tr.tb-r1 th.tb-g');
+    if(h1){const h=h1.getBoundingClientRect().height;
+      t.querySelectorAll('tr.tb-r2 th').forEach(function(th){th.style.top=h+'px';});}
+  }
+  grpStickRight(t);
+}
+// відступи right для закріпленого правого блоку
+function grpStickRight(t){
+  const tr=t.querySelector('tbody tr');if(!tr)return;
+  const cells=Array.from(tr.querySelectorAll('td[data-gr]'));if(!cells.length)return;
+  const w=cells.map(function(td){return td.getBoundingClientRect().width;});
+  const off=[];let acc=0;
+  for(let i=w.length-1;i>=0;i--){off[i]=acc;acc+=w[i];}
+  t.querySelectorAll('tbody tr').forEach(function(r){
+    r.querySelectorAll('td[data-gr]').forEach(function(td,i){td.style.right=off[i]+'px';});
+  });
+  t.querySelectorAll('tr.tb-r2 th[data-gr]').forEach(function(th,i){th.style.right=off[i]+'px';});
+  let col=0;
+  t.querySelectorAll('tr.tb-r1 th[data-gr]').forEach(function(th){
+    col+=th.colSpan;th.style.right=(off[col-1]||0)+'px';
+  });
+}
+window.addEventListener('resize',function(){
+  if(!_grpCur)return;
+  clearTimeout(window._grpFitT);
+  window._grpFitT=setTimeout(function(){grpFitAll(document.getElementById('gp_body_'+_grpCur));},150);
+});
+</script>
+"""
+
+
 AUTH_MODAL_HTML = """
 <div class="auth-overlay" id="authOverlay" onclick="if(event.target===this)closeAuth()">
   <div class="auth-box">
@@ -3768,6 +4151,10 @@ def generate_html(data, tff_data=None, disag_data=None, crop_data=None):
         cat_tabs.append(f'<button class="ctab{act}" data-c="{cat}" onclick="selCat(\'{cat}\')">{cat}<span class="tc">{len(available)}</span></button>')
         inst_btns=''.join(f'<button class="itab" data-cat="{cat}" data-i="{i}" onclick="selInst(\'{cat}\',\'{i}\')">{disp(i)}</button>' for i in available)
         views=''.join(make_instrument_view(data[i], tff_data.get(i), disag_data.get(i)) for i in available)
+        # сторінки крипто-груп живуть у тому ж контейнері .iviews — selInst ховає їх сам
+        views+=''.join(make_group_view(gid, data, tff_data, disag_data)
+                       for gid, g in CRYPTO_GROUPS.items()
+                       if g['cat']==cat and any(m in data for m in g['members']))
         cat_sects.append(f'<div class="catsec{act}" id="cs_{cat}"><div class="itabs" id="itabs_{cat}">{inst_btns}</div><div class="iviews" id="iv_{cat}">{views}</div></div>')
         first_cat=False
     ov_html=make_overview_all(disag_data)
@@ -3794,6 +4181,8 @@ def generate_html(data, tff_data=None, disag_data=None, crop_data=None):
            +f'<div class="main-sec" id="ms_crop">{make_crop_tab(crop_data) if crop_data else ""}</div>'
            +f'<div class="footer">COT DASHBOARD &bull; CFTC LEGACY + TFF + DISAGGREGATED &bull; {updated}</div>'
            +AUTH_MODAL_HTML+OV2_CSS+OV2_JS
+           +'<script>window._GRP='+json.dumps(grp_js_config(),ensure_ascii=False)+';</script>'
+           +GRP_CSS+GRP_JS
            +_cot_subst(HTML_FOOT))
 
 HTML_FOOT = """
@@ -3878,6 +4267,7 @@ function tvDestroyAll(){
 
 function selInst(cat,key){
   tvDestroyAll();
+  if(typeof _grpCur!=='undefined')_grpCur='';   // виходимо зі сторінки крипто-групи
   document.querySelectorAll('[data-cat="'+cat+'"]').forEach(b=>b.classList.remove('active'));
   const btn=document.querySelector('[data-cat="'+cat+'"][data-i="'+key+'"]');
   if(btn) btn.classList.add('active');
@@ -4368,7 +4758,14 @@ function updateBreadcrumb(){
     _bcInst?`<span class="bc-sep">›</span><span class="bc-inst">${_bcInst}</span>`:'',
     _bcRpt?`<span class="bc-sep">›</span><span>${_bcRpt}</span>`:'',
   ].filter(Boolean).join('');
-  el.innerHTML=parts?`<span class="hdr-bc-pill">${parts}</span>`:'';
+  // кнопка зведеної сторінки групи — лише на сторінці контракту, що входить у групу
+  let gbtn='';
+  if(typeof grpOf==='function'&&!_grpCur&&_bcInst){
+    const gid=grpOf(_bcInst.replaceAll(' ','_'));
+    if(gid&&document.getElementById('iv_'+gid))
+      gbtn=`<button class="bc-grp-btn" onclick="grpGo('${gid}')">${_GRP[gid].lbl}</button>`;
+  }
+  el.innerHTML=(parts?`<span class="hdr-bc-pill">${parts}</span>`:'')+gbtn;
 }
 
 // ── Sync stances ──
@@ -4626,7 +5023,7 @@ function snToggleAll(btn,key){
 // Єдина точка перемальовування таблиці: рядки статистики, заголовок, мітка межі,
 // приглушення та видимість рядків. Графік чіпаємо тільки якщо він уже побудований.
 function snApply(key,sid){
-  const sd=_season[key.replace(/^(tff_|dg_)/,'')];if(!sd)return;
+  const sd=_season[key.replace(/^(tff_|dg_|grp_)/,'')];if(!sd)return;
   const pk=SnPer[key]||sd.dflt;
   const p=sd.per[pk];if(!p)return;
   const open=!!SnOpen[key];

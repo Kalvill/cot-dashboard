@@ -4,8 +4,10 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="555262c3-5dd2-4d7e-aea2-edaa9b0911e9" name="Changes" comment="Update43">
+    <list default="true" id="555262c3-5dd2-4d7e-aea2-edaa9b0911e9" name="Changes" comment="Update44">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/generate.py" beforeDir="false" afterPath="$PROJECT_DIR$/generate.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/output/cot_dashboard.html" beforeDir="false" afterPath="$PROJECT_DIR$/output/cot_dashboard.html" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -100,14 +102,6 @@
       <workItem from="1784617850215" duration="684000" />
       <workItem from="1784793049139" duration="1488000" />
       <workItem from="1784926233525" duration="15000" />
-    </task>
-    <task id="LOCAL-00009" summary="Update9">
-      <option name="closed" value="true" />
-      <created>1777826266189</created>
-      <option name="number" value="00009" />
-      <option name="presentableId" value="LOCAL-00009" />
-      <option name="project" value="LOCAL" />
-      <updated>1777826266189</updated>
     </task>
     <task id="LOCAL-00010" summary="Update10">
       <option name="closed" value="true" />
@@ -493,14 +487,21 @@
       <option name="project" value="LOCAL" />
       <updated>1795953741480</updated>
     </task>
-    <option name="localTasksCounter" value="58" />
+    <task id="LOCAL-00058" summary="Update44">
+      <option name="closed" value="true" />
+      <created>1796207965962</created>
+      <option name="number" value="00058" />
+      <option name="presentableId" value="LOCAL-00058" />
+      <option name="project" value="LOCAL" />
+      <updated>1796207965962</updated>
+    </task>
+    <option name="localTasksCounter" value="59" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
     <option name="version" value="3" />
   </component>
   <component name="VcsManagerConfiguration">
-    <MESSAGE value="Update19" />
     <MESSAGE value="Update20" />
     <MESSAGE value="Update21" />
     <MESSAGE value="Update22" />
@@ -525,7 +526,8 @@
     <MESSAGE value="Update41" />
     <MESSAGE value="Update42" />
     <MESSAGE value="Update43" />
-    <option name="LAST_COMMIT_MESSAGE" value="Update43" />
+    <MESSAGE value="Update44" />
+    <option name="LAST_COMMIT_MESSAGE" value="Update44" />
   </component>
   <component name="com.intellij.coverage.CoverageDataManagerImpl">
     <SUITE FILE_PATH="coverage/cot_dashboard_main$app.coverage" NAME="app Coverage Results" MODIFIED="1782670951423" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
