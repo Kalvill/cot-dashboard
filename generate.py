@@ -24,8 +24,10 @@ SEASON_FUT_NOTE = 'дані по ф\'ючерсах, континуальний 
 SEASON_MIN_SHOW_YEAR = 2010
 
 SKIP_SHEETS      = {'overview', 'info'}
-TFF_SKIP_SHEETS  = {'tff', 'info', 'lkup'}
-DISAG_SKIP_SHEETS= {'disagragate', 'info', 'lkup'}
+# 'overview' — зведені аркуші Overview у TFF/DISAG (не інструменти). TFF Overview
+# читається окремо через OV2_SOURCES, тут його лише прибираємо з переліку активів.
+TFF_SKIP_SHEETS  = {'tff', 'info', 'lkup', 'overview'}
+DISAG_SKIP_SHEETS= {'disagragate', 'info', 'lkup', 'overview'}
 
 TFF_SHEET_TO_SID = {
     'EURO':'EUR','DOW 30':'DOW_30','RUSSELL 2K':'RUSSELL2K',
@@ -167,7 +169,7 @@ CATEGORIES={
 # Групи НЕ змішуються. base — sid, з якого беремо сезонність і TradingView-тікер.
 CRYPTO_GROUPS={
     'BTC_GRP':{'label':'BTC-група','ov':'BTC-група (BTC · Micro · Nano)','cat':'Крипто',
-               'members':['BTC','BTC_MICRO','BTC_NANO'],'base':'BTC'},
+               'members':['BTC','BTC_MICRO','BTC_NANO'],'base':'BTC','etf':'BTC'},
     'ETH_GRP':{'label':'ETH-група','ov':'ETH-група (ETH · Micro · Nano)','cat':'Крипто',
                'members':['ETH_CASH','ETH_MICRO','ETH_NANO'],'base':'ETH_CASH'},
 }
@@ -2507,7 +2509,70 @@ def make_group_view(gid, data, tff_data, disag_data):
     return (f'<div class="iview gview" id="iv_{gid}" data-gid="{gid}">'
             f'<div class="report-tabs"><div class="rtab-left"><span class="rtab-lbl">ТИП ЗВІТУ:</span>'
             f'{btns}</div><div class="rtab-mid"></div><div class="rtab-right"></div></div>'
-            + make_tv_col(g['base'], 'grp_') + table_block + '</div>')
+            + make_etf_block(gid) + make_tv_col(g['base'], 'grp_') + table_block + '</div>')
+
+
+def etf_snapshot(sym):
+    """Офлайн-знімок ETF для вшивання в HTML. Одне джерело правди:
+    DATA_DIR/live/etf_<sym>.json (його пише update_data.py), якщо є; інакше — злиті
+    CSV з data/etf/import. Повертає (payload з 'meta', походження) або (None, None)."""
+    import etf_flows, settings
+    live = settings.LIVE_DIR / f'etf_{sym.lower()}.json'
+    if live.exists():
+        try:
+            data = json.loads(live.read_text(encoding='utf-8'))
+            if all(k in data for k in ('daily', 'weekly', 'monthly', 'last')):
+                data.setdefault('meta', {'last_date': data['last']})
+                return data, f'live/{live.name}'
+            print(f'  ⚠ ETF {sym}: {live.name} без потрібних ключів — беру import')
+        except (OSError, ValueError) as e:
+            print(f'  ⚠ ETF {sym}: {live.name} не читається ({e}) — беру import')
+    data = etf_flows.load_etf(sym)
+    data['meta'] = {'last_date': data['last'], 'source': 'import'}
+    return data, 'import'
+
+
+def make_etf_block(gid):
+    """Блок потоків спотових ETF (таблиця | Chart.js) над сезонністю — тільки для груп
+    з ключем 'etf' у CRYPTO_GROUPS. У HTML вшивається офлайн-знімок (etf_snapshot) як
+    _ETF[symbol] / _ETF_SNAP[symbol]; на сервері etfFetch() тягне свіжі дані з /api/etf/<sym>
+    і тихо підміняє знімок, якщо вони не старші. Даних немає зовсім — плейсхолдер,
+    генерація не падає."""
+    sym = CRYPTO_GROUPS[gid].get('etf')
+    if not sym:
+        return ''
+    data = None
+    try:
+        data, origin = etf_snapshot(sym)
+        print(f'  📈 ETF {sym}: знімок з {origin}, дані на {data["last"]}')
+    except Exception as e:
+        print(f'  ⚠ ETF {sym}: {e} — на сторінці буде плейсхолдер')
+    if data:
+        dd = data['last'].split('-')
+        # початковий текст = офлайн-знімок; etfHeader() перепише його після fetch
+        upd = (f'<span class="etf-upd" id="etf_upd_{gid}">офлайн-знімок на {dd[2]}.{dd[1]}.{dd[0]}</span>'
+               f'<span class="etf-bdg" id="etf_bdg_{gid}"></span>')
+        per = ''.join(f'<button class="psel" data-ep="{k}" onclick="etfPer(\'{k}\')">{t}</button>'
+                      for k, t in (('daily', 'День'), ('weekly', 'Тиждень'), ('monthly', 'Місяць')))
+        body = (f'<div class="etf-split">'
+                f'<div class="etf-tbl-box"><div class="etf-scroll" id="etf_tbl_{gid}"></div></div>'
+                f'<div class="etf-chart-box"><div class="etf-legend" id="etf_lg_{gid}"></div>'
+                f'<div class="etf-cv" title="Колесо — масштаб, перетягування — прокрутка, '
+                f'подвійний клік — скинути"><canvas id="etf_cv_{gid}"></canvas></div></div></div>'
+                f'<script>window._ETF=window._ETF||{{}};window._ETF_SNAP=window._ETF_SNAP||{{}};'
+                f'_ETF["{sym}"]=_ETF_SNAP["{sym}"]='
+                f'{json.dumps(data, ensure_ascii=False, separators=(",", ":"))};</script>')
+        rng = ''.join(f'<button class="psel" data-er="{k}" onclick="etfRange(\'{gid}\',\'{k}\')">{t}</button>'
+                      for k, t in (('3m', '3M'), ('6m', '6M'), ('1y', '1Y'), ('3y', '3Y'), ('all', 'Все')))
+        hsel = (f'<div class="etf-ctrl"><div class="psel-group etf-rng">{rng}</div>'
+                f'<span class="gp-sep"></span><div class="psel-group etf-per">{per}</div></div>')
+    else:
+        upd, hsel = '', ''
+        body = '<div class="gp-empty etf-empty">Немає даних ETF</div>'
+    return (f'<div class="htable-wrap etf-wrap" id="etf_{gid}" data-sym="{sym if data else ""}">'
+            f'<div class="htable-hdr"><span>Спотові ETF на {sym} (US){upd}</span>{hsel}</div>'
+            f'<div class="etf-alerts" id="etf_al_{gid}"></div>'
+            f'{body}</div>')
 
 
 def grp_js_config():
@@ -3323,6 +3388,404 @@ window.tblInit=function(){
 """
 
 
+ETF_CSS = """
+<style>
+/* ── Потоки спотових ETF (сторінка BTC-групи) ── */
+.etf-wrap .htable-hdr{font-size:12px;}
+.etf-wrap .htable-hdr>span{font-weight:bold;letter-spacing:1px;}
+.etf-upd{font-weight:normal;color:var(--d);font-size:11px;margin-left:10px;letter-spacing:.5px;}
+/* «· оновлення…» — у тому ж рядку, текст змінюється без зсуву кнопок праворуч (flex space-between) */
+.etf-upd .etf-ld{opacity:.7;}
+/* позначки свіжості: жовта — відставання, помаранчева — автооновлення не працює */
+.etf-bdg{font-weight:normal;font-size:11px;letter-spacing:.3px;}
+.etf-bdg .etf-b{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:3px;cursor:help;}
+.etf-bdg .etf-b-stale{color:#1a1e2d;background:#e0b84a;}
+.etf-bdg .etf-b-auto{color:#1a1e2d;background:#f59420;}
+/* банери в блоці (порожній контейнер не займає місця) */
+.etf-alerts:empty{display:none;}
+.etf-alerts{padding:8px 12px 0;display:flex;flex-direction:column;gap:6px;}
+.etf-al{padding:7px 10px;border-radius:4px;font-size:12px;line-height:1.35;}
+.etf-al-red{color:#fff;background:rgba(240,81,90,.18);border:1px solid #f0515a;}
+.etf-al-amb{color:#fff;background:rgba(245,148,32,.14);border:1px solid #f59420;}
+.etf-al code{font-family:var(--f);color:#ffd59a;}
+.etf-split{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 12px 12px;}
+.etf-tbl-box,.etf-chart-box{position:relative;height:400px;border:1px solid var(--bd);border-radius:5px;background:#0b0d13;}
+.etf-scroll{position:absolute;inset:0;overflow:auto;}
+.etf-chart-box{display:flex;flex-direction:column;padding:8px 10px 6px;}
+.etf-cv{position:relative;flex:1;min-height:0;}
+.etf-legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:11px;color:var(--d);margin-bottom:6px;}
+.etf-legend b{color:var(--t);font-weight:bold;margin-left:4px;}
+.etf-pxd{color:var(--d);font-size:11px;}
+.etf-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;}
+.etf-empty{margin:10px 12px 12px;}
+.etf-ctrl{display:flex;align-items:center;gap:0;}
+.etf-ctrl .gp-sep{height:18px;}
+.etf-cv canvas{cursor:grab;}
+.etf-cv canvas:active{cursor:grabbing;}
+/* separate замість collapse: при collapse Chrome малює межі рядків поверх sticky-шапки,
+   і рядки «пролазять» під неї; шапка — непрозорий фон і вищий z-index */
+table.etf-t{width:100%;border-collapse:separate;border-spacing:0;font-family:var(--f);font-size:12px;}
+table.etf-t thead th{position:sticky;top:0;z-index:5;background:#282f47;background-clip:padding-box;
+  color:#b0bcd4;font-size:11px;font-weight:bold;letter-spacing:.5px;padding:7px 10px;text-align:right;
+  border-bottom:1px solid var(--bd);box-shadow:0 1px 0 var(--bd);white-space:nowrap;}
+table.etf-t td{padding:5px 10px;text-align:right;color:var(--t);white-space:nowrap;border-bottom:1px solid rgba(52,61,90,.35);}
+table.etf-t th:first-child,table.etf-t td:first-child{text-align:left;}
+table.etf-t td:first-child{color:#b0bcd4;}
+table.etf-t td.pos{color:#20d483;}table.etf-t td.neg{color:#f0515a;}
+/* тонкий розділювач між тижнями (денний режим) */
+table.etf-t tr.etf-wk td{border-top:1px solid #4a5580;}
+/* hover — той самий стиль, що в таблицях групи */
+table.etf-t tbody tr:hover td{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.25),inset 0 -1px 0 rgba(255,255,255,.25),
+             inset 0 0 0 9999px rgba(255,255,255,.06);}
+table.etf-t tbody tr:hover td:first-child{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.25),inset 0 -1px 0 rgba(255,255,255,.25),
+             inset 3px 0 0 var(--accent),inset 0 0 0 9999px rgba(255,255,255,.06);}
+@media(max-width:900px){.etf-split{grid-template-columns:1fr;}}
+</style>
+"""
+
+ETF_JS = """
+<script>
+// ── Потоки спотових ETF: таблиця + Chart.js (pan/zoom), спільний перемикач День/Тиждень/Місяць ──
+// Графік отримує ВСЮ історію періоду; видиме вікно — це x.min/x.max (індекси),
+// які змінюють кнопки діапазону, колесо (zoom) і перетягування (pan).
+const ETF_DEF_RNG={daily:'3m',weekly:'1y',monthly:'all'};   // дефолтне вікно для періоду
+const ETF_RNG_M={'3m':3,'6m':6,'1y':12,'3y':36,'all':0};    // діапазон у місяцях (0 — вся історія)
+const ETF_LBL={daily:'за день',weekly:'за тиждень',monthly:'за місяць'};
+const ETF_G='#20d483',ETF_R='#f0515a',ETF_NA='#e8ecf4',ETF_PX='#e0b84a';
+let _etfPer='daily';
+try{const p=localStorage.getItem('etf_per');if(ETF_DEF_RNG.hasOwnProperty(p))_etfPer=p;}catch(e){}
+const _etfCh={};
+const _etfRng={};     // gid -> активна кнопка діапазону ('' — вікно змінене мишкою)
+
+// плагін zoom (UMD зазвичай реєструється сам; якщо ні — реєструємо вручну)
+function etfZoomOk(){
+  if(typeof Chart==='undefined')return false;
+  try{
+    if(!Chart.registry.plugins.get('zoom')&&window.ChartZoom)Chart.register(window.ChartZoom);
+    return !!Chart.registry.plugins.get('zoom');
+  }catch(e){return false;}
+}
+// знищити всі ETF-графіки й скинути стан zoom (виклик з tvDestroyAll при навігації)
+function etfDestroyAll(){
+  for(const k in _etfCh){try{_etfCh[k].destroy();}catch(e){}delete _etfCh[k];}
+  for(const k in _etfRng)delete _etfRng[k];
+}
+
+// ── Свіжі дані з сервера поверх вшитого офлайн-знімка ──
+// Спершу одразу малюється знімок (_ETF_SNAP), паралельно йде fetch('/api/etf/<sym>').
+// Відповідь приймається, якщо вона не старша за знімок (last_date, а при рівних — updated_at),
+// і графік перебудовується лише коли дані справді інші — з тим самим вікном/діапазоном.
+// Індикатори свіжості показуються ТІЛЬКИ для серверних даних; для знімка — нейтральна позначка.
+const ETF_FETCH_TTL=5*60*1000;       // повторний fetch не частіше разу на 5 хв
+const ETF_STALE_TD=3;                // відставання > 3 торгових днів — жовта позначка
+const ETF_GAP_DAYS=20;               // ≥ 20 календарних днів — червоний банер (вікно API ≈ 30 днів)
+const ETF_AUTO_DAYS=2;               // checked_at старше 2 днів — «автооновлення не працює»
+const _etfLive={};                   // sym -> {state:'live'|'snap', at:ms, loading?:true, why?:''}
+
+function etfSnap(sym){return(window._ETF_SNAP||{})[sym]||(window._ETF||{})[sym];}
+// частини дати/часу у Europe/Warsaw
+function etfWParts(d){
+  const p={};
+  new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(d).forEach(function(x){p[x.type]=x.value;});
+  if(p.hour==='24')p.hour='00';
+  return p;
+}
+function etfWarsaw(iso){
+  const d=new Date(iso);if(!iso||isNaN(d))return '—';
+  const p=etfWParts(d);return p.day+'.'+p.month+'.'+p.year+' '+p.hour+':'+p.minute;
+}
+function etfTodayW(){const p=etfWParts(new Date());return p.year+'-'+p.month+'-'+p.day;}
+function etfDays(a,b){return Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/864e5);}
+// торгових днів (пн–пт), що мали б з'явитись після last: дані за D публікуються наступного дня
+function etfLag(last,today){
+  const e=new Date(today+'T00:00:00Z');
+  do{e.setUTCDate(e.getUTCDate()-1);}while(e.getUTCDay()===0||e.getUTCDay()===6);
+  let n=0;const d=new Date(last+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);
+  for(;d<=e;d.setUTCDate(d.getUTCDate()+1))if(d.getUTCDay()!==0&&d.getUTCDay()!==6)n++;
+  return n;
+}
+// серверні дані не старші за знімок?
+function etfNotOlder(live,snap){
+  if(!snap)return true;
+  if(live.last>snap.last)return true;
+  if(live.last<snap.last)return false;
+  const lu=Date.parse((live.meta||{}).updated_at||''),su=Date.parse((snap.meta||{}).updated_at||'');
+  return isNaN(su)||isNaN(lu)||lu>=su;
+}
+function etfEsc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+// заголовок, позначки й банери блоку
+function etfHeader(gid,sym){
+  const upd=document.getElementById('etf_upd_'+gid),bdg=document.getElementById('etf_bdg_'+gid),
+        al=document.getElementById('etf_al_'+gid);
+  const P=(window._ETF||{})[sym];if(!upd||!P)return;
+  const st=_etfLive[sym]||{state:'snap'},m=P.meta||{},last=m.last_date||P.last;
+  const ld=st.loading?'<span class="etf-ld"> · оновлення…</span>':'';
+  if(st.state!=='live'){
+    upd.innerHTML='офлайн-знімок на '+etfDate(last)+ld;
+    upd.title=st.why?'Показано вшитий у сторінку знімок ('+st.why+')':'Показано вшитий у сторінку знімок';
+    if(bdg)bdg.innerHTML='';if(al)al.innerHTML='';
+    return;
+  }
+  upd.innerHTML='дані на '+etfDate(last)+' · перевірено '+etfWarsaw(m.checked_at)+ld;
+  upd.title='Оновлено (дані змінились): '+etfWarsaw(m.updated_at)+' · джерело: '+(m.source||'—')+' · час — Варшава';
+  const today=etfTodayW(),lag=Math.max(m.lag_trading_days||0,etfLag(last,today)),gap=etfDays(last,today);
+  const ageD=(Date.now()-Date.parse(m.checked_at||''))/864e5;
+  const b=[],a=[];
+  if(m.status==='stale'||lag>ETF_STALE_TD)
+    b.push('<span class="etf-b etf-b-stale" title="'+etfEsc('Остання дата '+etfDate(last)+' — відставання '+lag
+      +' торг. днів. SoSoValue API не віддає нових днів або оновлення падає. Подробиці: DATA_DIR/logs/update.log.')
+      +'">⚠ відставання '+lag+' торг. дн.</span>');
+  if(!(ageD<=ETF_AUTO_DAYS)){
+    const ago=isNaN(ageD)?'невідомо коли':Math.floor(ageD)+' дн. тому';
+    b.push('<span class="etf-b etf-b-auto" title="'+etfEsc('Остання перевірка '+etfWarsaw(m.checked_at)+' ('+ago
+      +'). Scheduled Task update_data.py, схоже, не запускається.')+'">⚠ автооновлення не працює</span>');
+    a.push('<div class="etf-al etf-al-amb">Автооновлення не працює: остання перевірка '+etfWarsaw(m.checked_at)
+      +' ('+ago+'). Перевірте Scheduled Task <code>update_data.py --etf --price</code> у Coolify.</div>');
+  }
+  if(gap>=ETF_GAP_DAYS)
+    a.push('<div class="etf-al etf-al-red">API не оновлюється '+gap+' дн. — скоро знадобиться ручний CSV '
+      +'(<code>update_data.py --import-csv</code>).</div>');
+  if(bdg)bdg.innerHTML=b.join('');
+  if(al)al.innerHTML=a.join('');
+}
+// перебудувати видимі ETF-блоки символу на нових даних, зберігши діапазон / ручне вікно і прокрутку таблиці
+function etfRefresh(sym){
+  document.querySelectorAll('.etf-wrap[data-sym="'+sym+'"]').forEach(function(w){
+    if(w.offsetParent===null)return;
+    const gid=w.id.slice(4),ch=_etfCh[gid],key=_etfRng[gid];
+    let win=null;
+    if(ch&&key===''){const s=ch.scales.x;win=[ch.data.labels[s.min],ch.data.labels[s.max]];}
+    const box=document.getElementById('etf_tbl_'+gid),top=box?box.scrollTop:0;
+    _etfRng[gid]=key||ETF_DEF_RNG[_etfPer];
+    etfRender(gid);                   // графік перестворюється синхронно — без проміжного кадру
+    if(box)box.scrollTop=top;
+    const c=_etfCh[gid];
+    if(win&&c){
+      const L=c.data.labels;let a=L.indexOf(win[0]),z=L.indexOf(win[1]);
+      if(a<0)a=0;if(z<0)z=L.length-1;
+      if(typeof c.zoomScale==='function')c.zoomScale('x',{min:a,max:z},'none');
+      etfManual(gid);
+    }
+  });
+}
+function etfHeaders(sym){
+  document.querySelectorAll('.etf-wrap[data-sym="'+sym+'"]').forEach(function(w){etfHeader(w.id.slice(4),sym);});
+}
+function etfFetch(sym){
+  const cur=_etfLive[sym];
+  if(location.protocol==='file:'){if(!cur)_etfLive[sym]={state:'snap',at:Date.now(),why:'відкрито як file://'};return;}
+  if(cur&&(cur.loading||Date.now()-cur.at<ETF_FETCH_TTL))return;
+  _etfLive[sym]=Object.assign({state:'snap'},cur||{},{loading:true});
+  etfHeaders(sym);
+  fetch('/api/etf/'+sym.toLowerCase(),{headers:{'Accept':'application/json'}})
+    .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+    .then(function(j){
+      if(!j||!j.daily||!j.weekly||!j.monthly||!j.last||!j.meta)throw new Error('неочікуваний формат відповіді');
+      const snap=etfSnap(sym);
+      if(!etfNotOlder(j,snap)){
+        _ETF[sym]=snap;_etfLive[sym]={state:'snap',at:Date.now(),why:'серверні дані старші за знімок'};
+        return;
+      }
+      const changed=JSON.stringify((_ETF[sym]||{}).daily)!==JSON.stringify(j.daily);
+      _ETF[sym]=j;_etfLive[sym]={state:'live',at:Date.now()};
+      if(changed)etfRefresh(sym);
+    })
+    .catch(function(e){
+      console.info('ETF '+sym+': показано офлайн-знімок — '+e.message);
+      // якщо вже були серверні дані — лишаємо їх; інакше знімок
+      if(cur&&cur.state==='live')_etfLive[sym]={state:'live',at:Date.now()};
+      else _etfLive[sym]={state:'snap',at:Date.now(),why:e.message};
+    })
+    .then(function(){etfHeaders(sym);});
+}
+
+// $137.33M / -$137.94M / $57.61B
+function etfFmt(v){
+  if(v===null||v===undefined)return '—';
+  const a=Math.abs(v),s=v<0?'-':'';
+  return a>=1e9?s+'$'+(a/1e9).toFixed(2)+'B':s+'$'+(a/1e6).toFixed(2)+'M';
+}
+function etfPx(v){return(v===null||v===undefined)?'—':'$'+Math.round(v).toLocaleString('en-US');}
+function etfDate(iso){const p=iso.split('-');return p[2]+'.'+p[1]+'.'+p[0];}
+// ключ торгового тижня: дата понеділка
+function etfWeek(iso){
+  const d=new Date(iso+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));
+  return d.toISOString().slice(0,10);
+}
+function etfPer(p){
+  _etfPer=p;
+  try{localStorage.setItem('etf_per',p);}catch(e){}
+  document.querySelectorAll('.etf-wrap').forEach(function(w){
+    const gid=w.id.slice(4);
+    _etfRng[gid]=ETF_DEF_RNG[p];          // новий період — дефолтне вікно
+    if(w.offsetParent!==null)etfRender(gid);
+  });
+}
+function etfRender(gid){
+  const w=document.getElementById('etf_'+gid);if(!w)return;
+  const sym=w.dataset.sym,all=(window._ETF||{})[sym];if(!sym||!all)return;
+  if(_etfRng[gid]===undefined||_etfRng[gid]==='')_etfRng[gid]=ETF_DEF_RNG[_etfPer];
+  w.querySelectorAll('.etf-per .psel').forEach(function(b){b.classList.toggle('active',b.dataset.ep===_etfPer);});
+  const D=all[_etfPer];if(!D)return;
+  etfTable(gid,D);
+  etfChart(gid,D,sym);
+  etfHeader(gid,sym);
+  etfFetch(sym);                        // не частіше разу на 5 хв (ETF_FETCH_TTL)
+}
+// ── таблиця: вся історія, найновіші зверху ──
+function etfTable(gid,D){
+  const box=document.getElementById('etf_tbl_'+gid);if(!box)return;
+  const n=D.d.length,out=['<table class="etf-t"><thead><tr><th>ДАТА</th><th>ЧИСТИЙ ПРИТОК</th>'
+    +'<th>СУКУПНИЙ ПРИТОК</th><th>ОБСЯГ ТОРГІВ</th><th>ЧИСТІ АКТИВИ</th></tr></thead><tbody>'];
+  let prevWk='';
+  for(let i=n-1;i>=0;i--){
+    const v=D.ni[i],cls=v>0?' class="pos"':(v<0?' class="neg"':'');
+    let rc='';
+    if(_etfPer==='daily'){const wk=etfWeek(D.d[i]);if(prevWk&&wk!==prevWk)rc=' class="etf-wk"';prevWk=wk;}
+    out.push('<tr'+rc+'><td>'+etfDate(D.d[i])+'</td><td'+cls+'>'+etfFmt(v)+'</td><td>'+etfFmt(D.cum[i])
+      +'</td><td>'+etfFmt(D.vt[i])+'</td><td>'+etfFmt(D.na[i])+'</td></tr>');
+  }
+  out.push('</tbody></table>');
+  box.innerHTML=out.join('');
+  box.scrollTop=0;
+}
+// ── діаграма: стовпчики притоку (ліва вісь), активи (права), ціна (прихована вісь) ──
+function etfNum(v){return v!==null&&v!==undefined&&isFinite(v);}
+// x.min/x.max (індекс або ISO-мітка) -> цілий індекс у межах [0, n-1]
+function etfIdx(v,labels,def){
+  const n=labels.length;
+  if(typeof v==='string'){const i=labels.indexOf(v);v=i>=0?i:def;}
+  if(!etfNum(v))v=def;
+  return Math.max(0,Math.min(n-1,Math.round(v)));
+}
+// перший індекс діапазону key, рахуючи від останньої дати (мінімум 2 точки)
+function etfRngStart(D,key){
+  const m=ETF_RNG_M[key],n=D.d.length;if(!m||n<2)return 0;
+  const e=new Date(D.d[n-1]+'T00:00:00Z');e.setUTCMonth(e.getUTCMonth()-m);
+  const cut=e.toISOString().slice(0,10);
+  for(let i=0;i<n;i++)if(D.d[i]>cut)return Math.min(i,n-2);
+  return n-2;
+}
+function etfRngBtns(gid){
+  const w=document.getElementById('etf_'+gid);if(!w)return;
+  w.querySelectorAll('.etf-rng .psel').forEach(function(b){b.classList.toggle('active',b.dataset.er===_etfRng[gid]);});
+}
+// застосувати діапазон (кнопка / подвійний клік / старт графіка)
+function etfRange(gid,key){
+  const ch=_etfCh[gid];
+  _etfRng[gid]=key;etfRngBtns(gid);
+  if(!ch)return;
+  const n=ch.data.labels.length,a=etfRngStart(ch.$etf,key);
+  if(typeof ch.zoomScale==='function')ch.zoomScale('x',{min:a,max:n-1},'none');
+  else{ch.options.scales.x.min=a;ch.options.scales.x.max=n-1;ch.update('none');}
+}
+// вікно змінене мишкою — жодна кнопка діапазону не активна
+function etfManual(gid){_etfRng[gid]='';etfRngBtns(gid);}
+// beforeUpdate: видиме вікно [a,b] з x.min/x.max -> межі осей Y по ньому ($yb),
+// формат міток X і легенда. Самі межі ставить на шкали etfFitScale (afterDataLimits):
+// options.min/max шкала читає ще ДО beforeUpdate, тож через опції вони б запізнювались.
+function etfFit(ch){
+  const D=ch.$etf,n=D.d.length,X=ch.options.scales.x;
+  let a=etfIdx(X.min,ch.data.labels,0),b=etfIdx(X.max,ch.data.labels,n-1);
+  if(b<a){const t=a;a=b;b=t;}
+  let lo=0,hi=0,l1=Infinity,h1=-Infinity,l2=Infinity,h2=-Infinity;
+  for(let i=a;i<=b;i++){
+    const v=D.ni[i],x=D.na[i],p=D.px[i];
+    if(etfNum(v)){if(v<lo)lo=v;if(v>hi)hi=v;}
+    if(etfNum(x)){if(x<l1)l1=x;if(x>h1)h1=x;}
+    if(etfNum(p)){if(p<l2)l2=p;if(p>h2)h2=p;}
+  }
+  if(hi===lo)hi=lo+1;
+  const pad=function(l,h){const s=h-l;return s>0?s*.06:(Math.abs(h)*.02||1);};
+  const yb={y:[lo<0?lo-(hi-lo)*.05:0,hi>0?hi+(hi-lo)*.05:0]};
+  if(h1>=l1){const q=pad(l1,h1);yb.y1=[l1-q,h1+q];}
+  if(h2>=l2){const q=pad(l2,h2);yb.y2=[l2-q,h2+q];}
+  ch.$yb=yb;
+  // довше ~10 місяців — мітки мм.рррр, інакше дд.мм.рррр
+  ch.$xm=(Date.parse(D.d[b])-Date.parse(D.d[a]))/864e5>300;
+  etfLegend(ch.$gid,D,ch.$sym,a,b);
+}
+function etfFitScale(ch,s){
+  const bb=ch.$yb&&ch.$yb[s.id];
+  if(bb){s.min=bb[0];s.max=bb[1];}
+}
+// легенда: останні значення ВИДИМОГО вікна; дата ціни — реальна дата останньої ціни
+function etfLegend(gid,D,sym,a,b){
+  const lg=document.getElementById('etf_lg_'+gid);if(!lg)return;
+  let ina=-1,ipx=-1;
+  for(let i=b;i>=a&&(ina<0||ipx<0);i--){
+    if(ina<0&&etfNum(D.na[i]))ina=i;
+    if(ipx<0&&etfNum(D.px[i]))ipx=i;
+  }
+  const lni=D.ni[b],c=lni<0?ETF_R:ETF_G;
+  const dt=function(i){return ' <span class="etf-pxd">('+etfDate(D.d[i])+')</span>';};
+  lg.innerHTML='<span><i style="background:'+c+'"></i>Чистий приток '+ETF_LBL[_etfPer]
+    +'<b style="color:'+c+'">'+etfFmt(lni)+'</b>'+dt(b)+'</span>'
+    +'<span><i style="background:'+ETF_NA+'"></i>Чисті активи<b>'+etfFmt(ina>=0?D.na[ina]:null)+'</b></span>'
+    +'<span><i style="background:'+ETF_PX+'"></i>Ціна '+sym+'<b>'+etfPx(ipx>=0?D.px[ipx]:null)+'</b>'
+    +(ipx>=0?dt(ipx):'')+'</span>'
+    +'<span class="etf-pxd">вікно: '+etfDate(D.d[a])+' – '+etfDate(D.d[b])+'</span>';
+}
+function etfChart(gid,D,sym){
+  const cv=document.getElementById('etf_cv_'+gid);if(!cv||typeof Chart==='undefined')return;
+  // старий графік (інший період / повторний вхід) — знищуємо разом із zoom-станом
+  if(_etfCh[gid]){_etfCh[gid].destroy();delete _etfCh[gid];}
+  const zoomOn=etfZoomOk();
+  const lab=D.d.slice(),ni=D.ni,na=D.na,px=D.px;
+  const tk={color:'#8090b0',font:{family:'Courier New',size:10}};
+  // перший update відбувається ще в конструкторі — дані чіпляємо до чарта тут
+  const fit={id:'etfFit',
+    beforeUpdate:function(ch){ch.$etf=D;ch.$gid=gid;ch.$sym=sym;etfFit(ch);},
+    afterDataLimits:function(ch,args){etfFitScale(ch,args.scale);}};
+  const ch=_etfCh[gid]=new Chart(cv,{
+    plugins:[fit],
+    data:{labels:lab,datasets:[
+      {type:'bar',label:'Чистий приток '+ETF_LBL[_etfPer],data:ni,yAxisID:'y',order:3,
+       backgroundColor:ni.map(function(v){return v<0?ETF_R:ETF_G;}),borderWidth:0,
+       barPercentage:.85,categoryPercentage:.9},
+      {type:'line',label:'Чисті активи',data:na,yAxisID:'y1',order:2,borderColor:ETF_NA,borderWidth:1.5,
+       pointRadius:0,pointHoverRadius:3,tension:.2,spanGaps:true},
+      {type:'line',label:'Ціна '+sym,data:px,yAxisID:'y2',order:1,borderColor:ETF_PX,borderWidth:1.5,
+       pointRadius:0,pointHoverRadius:3,tension:.2,spanGaps:true}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:false},
+        tooltip:{backgroundColor:'#21263a',borderColor:'#343d5a',borderWidth:1,titleColor:'#dde2ee',bodyColor:'#dde2ee',
+          titleFont:{family:'Courier New',size:11},bodyFont:{family:'Courier New',size:11},
+          callbacks:{
+            title:function(items){return items.length?etfDate(D.d[items[0].dataIndex]):'';},
+            label:function(c){
+            const v=c.parsed.y;return ' '+c.dataset.label+': '+(c.dataset.yAxisID==='y2'?etfPx(v):etfFmt(v));}}},
+        // pan — у межах даних; колесо — масштаб по X; осі Y підганяє etfFit
+        zoom:{
+          limits:{x:{min:'original',max:'original',minRange:2}},
+          pan:{enabled:zoomOn,mode:'x',onPanComplete:function(){etfManual(gid);}},
+          zoom:{wheel:{enabled:zoomOn,speed:.1},pinch:{enabled:zoomOn},mode:'x',
+                onZoomComplete:function(){etfManual(gid);}}}},
+      scales:{
+        // includeBounds:false — межі осей рахує etfFit, підписи лише на «круглих» значеннях
+        x:{ticks:Object.assign({maxTicksLimit:9,maxRotation:0,autoSkip:true,autoSkipPadding:14,
+             callback:function(v){
+               const iso=D.d[v];if(!iso)return '';
+               const p=iso.split('-');return this.chart.$xm?p[1]+'.'+p[0]:p[2]+'.'+p[1]+'.'+p[0];}},tk),
+           grid:{display:false},border:{display:false}},
+        y:{position:'left',ticks:Object.assign({maxTicksLimit:6,includeBounds:false,callback:function(v){return etfFmt(v);}},tk),
+           grid:{color:'rgba(52,61,90,.6)',lineWidth:.5},border:{display:false}},
+        y1:{position:'right',ticks:Object.assign({maxTicksLimit:6,includeBounds:false,callback:function(v){return etfFmt(v);}},tk),
+           grid:{display:false},border:{display:false}},
+        y2:{position:'right',display:false,grid:{display:false}}}}
+  });
+  // стартове вікно — ПІСЛЯ створення: тоді 'original' для pan = вся історія, а не це вікно
+  etfRange(gid,_etfRng[gid]||ETF_DEF_RNG[_etfPer]);
+  cv.ondblclick=function(){etfRange(gid,ETF_DEF_RNG[_etfPer]);};
+}
+window.addEventListener('resize',function(){for(const k in _etfCh)_etfCh[k].resize();});
+</script>
+"""
+
 GRP_CSS = """
 <style>
 /* ── Зведена сторінка крипто-групи ── */
@@ -3413,6 +3876,7 @@ function grpGo(gid){
   }
   grpReport(gid,src);
   tvInit('tv_grp_'+g.base);      // лінива ініціалізація, як на сторінці інструмента
+  if(typeof etfRender==='function')etfRender(gid);
   window.scrollTo({top:0,behavior:'smooth'});
 }
 // Перемикач типу звіту. Віджет TV спільний для всіх звітів групи — не чіпаємо.
@@ -3648,6 +4112,9 @@ HTML_HEAD = """<!DOCTYPE html>
 <meta name="viewport" content="width=1440">
 <title>COT Dashboard</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<!-- pan/zoom для ETF-графіка: hammerjs потрібен плагіну для перетягування мишкою -->
+<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
 <script src="https://s3.tradingview.com/tv.js"></script>
 <style>
 :root{--bg:#1a1e2d;--bg2:#21263a;--bg3:#282f47;--bd:#343d5a;--g:#20d483;--r:#f0515a;--b:#4a9eff;--accent:#f59420;--t:#dde2ee;--d:#8090b0;--f:'Courier New',Courier,monospace;--hdr-h:50px;}
@@ -3790,9 +4257,11 @@ table.sn th,table.sn td{padding:4px 6px;text-align:center;border-bottom:1px soli
                         border-right:1px solid rgba(128,144,176,.13);overflow:hidden;}
 table.sn th{font-size:11px;font-weight:normal;color:var(--d);}
 table.sn td{color:#fff;}
-/* перша колонка: фон як у .date-col легасі-таблиці; довгі підписи переносяться, а не обрізаються */
-table.sn .sn-y{width:78px;text-align:left;font-size:11px;color:#b0bcd4;background:var(--bg3);
-               border-right:1px solid var(--bd);white-space:normal;word-break:break-word;line-height:1.25;}
+/* перша колонка: фон як у .date-col легасі-таблиці. Ширина під «Average return%» (Courier 11px ≈ 100px),
+   підписи Probability/Average не переносяться — раніше 78px + word-break давали «Probabili/ty %» */
+table.sn .sn-y{width:112px;text-align:left;font-size:11px;color:#b0bcd4;background:var(--bg3);
+               border-right:1px solid var(--bd);white-space:normal;line-height:1.25;}
+table.sn tr.sn-stat td.sn-y{white-space:nowrap;}
 table.sn td.sn-p{background:rgba(32,212,131,.22);}
 table.sn td.sn-n{background:rgba(240,81,90,.22);}
 table.sn td.sn-z,table.sn td.sn-na{color:var(--d);}
@@ -4182,7 +4651,7 @@ def generate_html(data, tff_data=None, disag_data=None, crop_data=None):
            +f'<div class="footer">COT DASHBOARD &bull; CFTC LEGACY + TFF + DISAGGREGATED &bull; {updated}</div>'
            +AUTH_MODAL_HTML+OV2_CSS+OV2_JS
            +'<script>window._GRP='+json.dumps(grp_js_config(),ensure_ascii=False)+';</script>'
-           +GRP_CSS+GRP_JS
+           +GRP_CSS+GRP_JS+ETF_CSS+ETF_JS
            +_cot_subst(HTML_FOOT))
 
 HTML_FOOT = """
@@ -4254,6 +4723,7 @@ function tvPick(boxId){
    Контейнер повертається у стан, з якого ініціалізація спрацює знову:
    звичайний — порожній з data-tvsym, створений через tvPick — назад у заглушку. */
 function tvDestroyAll(){
+  if(typeof etfDestroyAll==='function')etfDestroyAll();   // ETF-графіки теж знищуються при навігації
   document.querySelectorAll('.tv-box').forEach(b=>{
     if(b.dataset.loaded!=='1')return;
     b.innerHTML='';

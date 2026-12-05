@@ -5,12 +5,15 @@ COT Dashboard — Flask сервер
 Логін / реєстрація / збереження bias + report stances
 """
 
-from flask import Flask, request, jsonify, session, send_from_directory
+from flask import Flask, request, jsonify, session
 from werkzeug.security import generate_password_hash, check_password_hash
-import sqlite3, os
+import sqlite3, os, json, gzip, hashlib, threading
 from pathlib import Path
 from datetime import timedelta
 from functools import wraps
+
+import settings                         # DATA_DIR / LIVE_DIR + .env (локально)
+from update_data import PRICE_SOURCES   # білий список SID для /api/price/<SID>
 
 # ================================================================
 # ⚙️  КОНФІГУРАЦІЯ
@@ -18,13 +21,30 @@ from functools import wraps
 BASE_DIR   = Path(__file__).parent
 OUTPUT_DIR = BASE_DIR / "output"
 
-# DB_PATH: спочатку пробуємо Docker-шлях, якщо не існує — локальний
-_docker_db = Path("/app/data/users.db")
-DB_PATH = _docker_db if _docker_db.parent.exists() else BASE_DIR / "users.db"
+# DB_PATH — у DATA_DIR (settings.py): сервер /app/data/users.db (volume), локально ./data/users.db
+DB_PATH  = settings.DATA_DIR / "users.db"
+LIVE_DIR = settings.LIVE_DIR
+LIVE_MAX_AGE = 300                      # Cache-Control для live-даних, секунд
 
-app = Flask(__name__, static_folder=str(OUTPUT_DIR))
-app.secret_key = "cot_secret_key_змени_це_на_своє_2025"
+# static_folder=None: жодної автоматичної роздачі каталогу. Публічно лише явні роути нижче
+# (/, /login, /api/...). Раніше весь output/ віддавався як /static/* разом з .bak і *_test.json.
+app = Flask(__name__, static_folder=None)
+
+# SECRET_KEY — тільки з оточення (Coolify / .env). Старий ключ був у публічному репо → скомпрометований.
+# Немає змінної — не падаємо: випадковий ключ на час життя процесу (сесії скинуться при рестарті).
+_secret = os.environ.get('SECRET_KEY', '').strip()
+if not _secret:
+    import secrets
+    _secret = secrets.token_urlsafe(48)
+    app.logger.warning('SECRET_KEY не задано — згенеровано тимчасовий випадковий ключ; '
+                       'сесії скидатимуться при кожному рестарті. Задайте SECRET_KEY у Coolify.')
+app.secret_key = _secret
+del _secret
 app.permanent_session_lifetime = timedelta(days=30)
+# SESSION_COOKIE_SECURE=1 — cookie лише по HTTPS. Вмикати ТІЛЬКИ після переходу на HTTPS,
+# інакше по http браузер не надішле cookie і логін «не триматиметься». За замовчуванням вимкнено.
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
+                  SESSION_COOKIE_SECURE=os.environ.get('SESSION_COOKIE_SECURE', '').strip() == '1')
 
 # ================================================================
 # 🗄️  БАЗА ДАНИХ
@@ -83,11 +103,70 @@ def login_required(f):
     return decorated
 
 # ================================================================
+# 🗜️  ВІДДАЧА ФАЙЛІВ ЗІ СТИСНЕННЯМ
+#     Файл стискається ОДИН раз (gzip-9) після кожної зміни (mtime/розмір) і тримається
+#     в пам'яті; далі кожен запит отримує готові байти — нуль CPU на стиснення.
+#     ETag окремий для звичайної і gzip-версії; Vary: Accept-Encoding; 304 працює.
+# ================================================================
+DASHBOARD = OUTPUT_DIR / 'cot_dashboard.html'
+_gz_lock = threading.Lock()
+_gz_cache = {}          # str(path) -> (mtime_ns, size, raw, gz, etag)
+
+
+def _cached(path):
+    """(mtime_ns, size, raw, gz, etag) для файлу; FileNotFoundError, якщо його немає."""
+    st = path.stat()
+    ent = _gz_cache.get(str(path))
+    if ent and ent[0] == st.st_mtime_ns and ent[1] == st.st_size:
+        return ent
+    with _gz_lock:                      # кілька потоків не стискають той самий файл паралельно
+        ent = _gz_cache.get(str(path))
+        if ent and ent[0] == st.st_mtime_ns and ent[1] == st.st_size:
+            return ent
+        raw = path.read_bytes()
+        ent = (st.st_mtime_ns, st.st_size, raw, gzip.compress(raw, compresslevel=9, mtime=0),
+               hashlib.sha1(raw).hexdigest()[:20])
+        _gz_cache[str(path)] = ent
+        return ent
+
+
+def _send_compressed(path, mimetype, max_age=None):
+    """Відповідь з файлу: gzip, якщо клієнт приймає. max_age=None — no-cache (завжди
+    ревалідація через ETag → 304), інакше public, max-age. Немає файлу → FileNotFoundError."""
+    _mt, _size, raw, gz, etag = _cached(path)
+    use_gz = request.accept_encodings['gzip'] > 0
+    resp = app.response_class(gz if use_gz else raw, mimetype=mimetype)
+    if use_gz:
+        resp.headers['Content-Encoding'] = 'gzip'
+    resp.vary.add('Accept-Encoding')
+    resp.set_etag(etag + ('-gz' if use_gz else ''))
+    if max_age is None:
+        resp.cache_control.no_cache = True
+    else:
+        resp.cache_control.public = True
+        resp.cache_control.max_age = max_age
+    return resp.make_conditional(request)
+
+
+def _warm_dashboard():
+    """Стиснути дашборд у фоні при старті, щоб перший відвідувач не чекав ~1 с."""
+    try:
+        _cached(DASHBOARD)
+    except OSError:
+        pass
+
+
+threading.Thread(target=_warm_dashboard, daemon=True).start()
+
+# ================================================================
 # 📄  ГОЛОВНА СТОРІНКА — роздає дашборд
 # ================================================================
 @app.route('/')
 def index():
-    return send_from_directory(str(OUTPUT_DIR), 'cot_dashboard.html')
+    try:
+        return _send_compressed(DASHBOARD, 'text/html')
+    except FileNotFoundError:
+        return 'Дашборд ще не згенеровано (python generate.py)', 404
 
 @app.route('/login')
 def login_page():
@@ -246,6 +325,90 @@ def get_all_rpt_stances():
     return jsonify(result)
 
 # ================================================================
+# 📈  LIVE-ДАНІ — пише update_data.py у DATA_DIR/live; тут лише читання.
+#     Публічні (ринкові дані), тільки GET, Cache-Control: public, max-age=300.
+# ================================================================
+def _json_404(code, message):
+    resp = jsonify({'error': code, 'message': message})
+    resp.status_code = 404
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
+def _serve_live(path, mimetype):
+    """Файл як є (без розбору/перебудови JSON), gzip + ETag (304 на повторний запит).
+    Читаємо в пам'ять і не тримаємо відкритий дескриптор — тоді os.replace
+    в update_data.py не впирається у відкритий файл (Windows). Після оновлення
+    файлу змінюється mtime → кеш перечитується і стискається заново."""
+    try:
+        return _send_compressed(path, mimetype, max_age=LIVE_MAX_AGE)
+    except FileNotFoundError:
+        return _json_404('not_found', 'дані ще не згенеровані (update_data.py не запускався)')
+
+
+@app.route('/api/etf/btc', methods=['GET'])
+def api_etf_btc():
+    return _serve_live(LIVE_DIR / 'etf_btc.json', 'application/json')
+
+
+@app.route('/api/price/<sid>', methods=['GET'])
+def api_price(sid):
+    # шлях будується лише з ключа білого списку — введення користувача в шлях не потрапляє
+    key = next((k for k in PRICE_SOURCES if k == sid.upper()), None)
+    if key is None:
+        return _json_404('unknown_sid', 'невідомий інструмент')
+    return _serve_live(LIVE_DIR / f'price_{key}.csv', 'text/csv')
+
+
+def _csv_last_date(path):
+    """Дата останнього рядка CSV Date,Close (читаємо лише хвіст файлу)."""
+    with open(path, 'rb') as f:
+        f.seek(0, os.SEEK_END)
+        f.seek(max(0, f.tell() - 256))
+        lines = [l for l in f.read().decode('utf-8', 'replace').splitlines() if l.strip()]
+    return lines[-1].split(',')[0].strip() if lines else None
+
+
+_status_cache = {'key': None, 'data': None}
+
+
+@app.route('/api/update-status', methods=['GET'])
+def api_update_status():
+    """Стан автооновлення для дашборду: meta ETF, остання дата ціни по кожному SID,
+    результат останнього запуску. Без ключів і без серверних шляхів.
+    Перераховується лише коли змінився mtime якогось із файлів."""
+    etf = LIVE_DIR / 'etf_btc.json'
+    state_f = LIVE_DIR / 'update_state.json'
+    prices = {k: LIVE_DIR / f'price_{k}.csv' for k in PRICE_SOURCES}
+    files = [etf, state_f, *prices.values()]
+    key = tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in files)
+    if _status_cache['key'] != key:
+        meta = None
+        try:
+            meta = json.loads(etf.read_text(encoding='utf-8')).get('meta')
+            if isinstance(meta, dict) and isinstance(meta.get('price'), dict):
+                meta['price'].pop('file', None)
+        except (OSError, ValueError):
+            pass
+        last_run = None
+        try:
+            lr = json.loads(state_f.read_text(encoding='utf-8')).get('last_run') or {}
+            last_run = {k: lr.get(k) for k in ('at', 'ok', 'failures')}
+        except (OSError, ValueError):
+            pass
+        px = {}
+        for k, p in prices.items():
+            try:
+                px[k] = {'last_date': _csv_last_date(p)}
+            except OSError:
+                pass
+        _status_cache.update(key=key, data={'etf': meta, 'prices': px, 'last_run': last_run})
+    resp = jsonify(_status_cache['data'])
+    resp.cache_control.public = True
+    resp.cache_control.max_age = 60
+    return resp
+
+# ================================================================
 # 🖼️  LOGIN HTML
 # ================================================================
 LOGIN_HTML = """<!DOCTYPE html>
@@ -359,12 +522,19 @@ async function doRegister(){
 # ================================================================
 # 🚀  ЗАПУСК
 # ================================================================
+# Таблиці створюються при імпорті модуля: під gunicorn блок __main__ не виконується.
+# CREATE TABLE IF NOT EXISTS — ідемпотентно.
+init_db()
+
 if __name__ == '__main__':
-    init_db()
+    # Локальний запуск. Debug (дебагер Werkzeug + автоперезапуск) — ЛИШЕ з FLASK_DEBUG=1.
+    # На сервері працює gunicorn (Dockerfile), цей блок там не виконується взагалі.
+    debug = os.environ.get('FLASK_DEBUG', '').strip() == '1'
     print("\n" + "="*50)
     print("   COT Dashboard Flask Server")
     print("="*50)
     print(f"   URL:  http://localhost:5000")
     print(f"   DB:   {DB_PATH}")
+    print(f"   Debug: {'УВІМКНЕНО (FLASK_DEBUG=1)' if debug else 'вимкнено'}")
     print("="*50 + "\n")
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=debug, host='0.0.0.0', port=5000)

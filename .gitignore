@@ -6,3 +6,13 @@ data/
 ~$*.xlsx
 generate.py.bak_*
 generate_v*.py
+# потоки ETF (експорт SoSoValue)
+data/etf/
+# секрети (SOSO_API_KEY тощо) — ніколи не комітити
+.env
+.env.*
+# база користувачів (на сервері — /app/data/users.db на volume)
+users.db
+*.db-journal
+# локальні бекапи перед змінами
+backups/
